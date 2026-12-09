@@ -1,4 +1,4 @@
-"""Build a clear investigator report from ClaimLens analysis results."""
+
 
 from pydantic import BaseModel, Field
 

@@ -1,16 +1,17 @@
 
-import json
 import logging
-import os
 from pathlib import Path
 from typing import Any, TypedDict
 
-from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
+from llm_gateway import generate_report_text
+from supabase_manager import (
+    create_claim_with_evidence,
+    mark_claim_analysis_failed,
+    save_claim_analysis,
+)
 
 from routes import (
     ALLOWED_TYPES,
@@ -31,7 +32,6 @@ from routes import (
 
 logger = logging.getLogger(__name__)
 workflow_router = APIRouter(prefix="/evidence", tags=["Claim investigation"])
-_llm = None
 
 _WORKFLOW_REQUESTS: dict[str, list[float]] = {}
 
@@ -144,32 +144,8 @@ def analyze_damage_node(state: ClaimAnalysisState) -> dict[str, Any]:
     }
 
 
-def _get_llm() -> ChatGroq:
-    global _llm
-    if _llm is None:
-        load_dotenv()
-        if not os.getenv("GROQ_API_KEY"):
-            raise RuntimeError("GROQ_API_KEY is missing. Add it to the project .env file.")
-        _llm = ChatGroq(
-            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
-            temperature=0.1,
-            max_tokens=1200,
-        )
-    return _llm
-
-
-_REPORT_PROMPT = ChatPromptTemplate.from_messages([
-    ("system", """Write a short, clear investigation report for an insurance investigator.
-Use only the supplied findings. Do not invent facts, coverage rules, or evidence.
-Call YOLO detections possible visible damage and include their confidence.
-Separate missing inputs from findings that were checked and not found.
-Do not approve, deny, or recommend a claim decision. End by saying the investigator makes the final decision."""),
-    ("human", "Claim information and analysis findings (JSON):\n{findings}"),
-])
-
-
 def write_report_node(state: ClaimAnalysisState) -> dict[str, str]:
-    """Use Groq to turn the analysis results into a readable report."""
+    """Use the privacy-aware LLM gateway to write the investigator report."""
     findings = {
         "claim_reference": state.get("claim_reference"),
         "insurance_type": state.get("insurance_type"),
@@ -181,13 +157,9 @@ def write_report_node(state: ClaimAnalysisState) -> dict[str, str]:
         "missing_evidence": state.get("missing_evidence", []),
         "damage_analysis_completed": state.get("damage_analysis_completed", False),
         "damage_detections": state.get("damage_detections", []),
-        "processing_errors": state.get("extraction_errors", []) + state.get("analysis_errors", []),
+        "processing_error_count": len(state.get("extraction_errors", [])) + len(state.get("analysis_errors", [])),
     }
-    response = (_REPORT_PROMPT | _get_llm()).invoke({
-        "findings": json.dumps(findings, ensure_ascii=False, indent=2)
-    })
-    return {"report_text": str(response.content)}
-
+    return {"report_text": generate_report_text(findings)}
 
 def build_claim_graph():
     """Build the ClaimLens evidence analysis graph."""
@@ -218,11 +190,12 @@ async def investigate_claim(
     files: list[UploadFile] = File(..., description="PDF, JPEG, or PNG claim evidence"),
     insurance_type: str = Form(min_length=1, max_length=80),
     required_evidence: list[str] = Form(default=[]),
+    submitted_evidence: list[str] = Form(default=[]),
     claim_reference: str | None = Form(default=None, max_length=100),
     identity: tuple[str, str] = Depends(_authenticated_user),
 ) -> dict[str, Any]:
     """Run the evidence workflow and return a report for human review."""
-    _, user_id = identity
+    access_token, user_id = identity
     _check_workflow_rate_limit(user_id)
     if not files or len(files) > 10:
         raise HTTPException(status_code=400, detail="Upload between 1 and 10 evidence files.")
@@ -240,29 +213,70 @@ async def investigate_claim(
             raise HTTPException(status_code=413, detail=f"{filename}: maximum file size is 20 MB.")
         if not _validate_signature(extension, content):
             raise HTTPException(status_code=422, detail=f"{filename}: file content does not match its type.")
-        evidence.append({"filename": filename, "extension": extension, "content": content})
+        evidence.append({
+            "filename": filename,
+            "extension": extension,
+            "content": content,
+            "content_type": upload.content_type,
+        })
+
+    claim_id, saved_files = await create_claim_with_evidence(
+        access_token=access_token,
+        user_id=user_id,
+        claim_reference=claim_reference,
+        insurance_type=insurance_type,
+        files=evidence,
+    )
 
     initial_state: ClaimAnalysisState = {
         "claim_reference": claim_reference,
         "insurance_type": insurance_type,
-        "evidence": evidence,
-        "evidence_names": [item["filename"] for item in evidence],
+        "evidence": saved_files,
+        "evidence_names": [item["filename"] for item in saved_files],
         "required_evidence": required_evidence,
-        "submitted_evidence": [item["filename"] for item in evidence],
+        "submitted_evidence": submitted_evidence or [item["filename"] for item in evidence],
     }
     try:
         result = await run_in_threadpool(claim_graph.invoke, initial_state)
     except RuntimeError as exc:
+        await mark_claim_analysis_failed(access_token=access_token, user_id=user_id, claim_id=claim_id)
         if "GROQ_API_KEY" in str(exc):
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         logger.exception("Claim workflow configuration error for user %s", user_id)
         raise HTTPException(status_code=503, detail="The claim workflow is not configured.") from exc
     except Exception as exc:
+        await mark_claim_analysis_failed(access_token=access_token, user_id=user_id, claim_id=claim_id)
         logger.exception("Claim workflow failed for user %s", user_id)
         raise HTTPException(status_code=502, detail="Claim analysis could not be completed.") from exc
 
+    saved_analysis = {
+        "extracted_findings": result.get("structured_findings", []) + result.get("date_findings", []),
+        "validation_findings": {
+            "date_conflicts": result.get("date_conflicts", []),
+            "field_conflicts": result.get("field_conflicts", []),
+            "missing_evidence": result.get("missing_evidence", []),
+            "processing_errors": result.get("extraction_errors", []) + result.get("analysis_errors", []),
+        },
+        "damage_findings": {
+            "analysis_completed": result.get("damage_analysis_completed", False),
+            "detections": result.get("damage_detections", []),
+        },
+        "report_text": result.get("report_text", ""),
+    }
+    try:
+        await save_claim_analysis(
+            access_token=access_token,
+            user_id=user_id,
+            claim_id=claim_id,
+            result=saved_analysis,
+        )
+    except HTTPException:
+        await mark_claim_analysis_failed(access_token=access_token, user_id=user_id, claim_id=claim_id)
+        raise
+
     logger.info("Completed claim evidence workflow for user %s", user_id)
     return {
+        "claim_id": claim_id,
         "claim_reference": result.get("claim_reference"),
         "insurance_type": result.get("insurance_type"),
         "evidence_files": result.get("evidence_names", []),
@@ -275,5 +289,9 @@ async def investigate_claim(
         "report": result.get("report_text", ""),
         "human_review_required": True,
     }
+
+
+
+
 
 

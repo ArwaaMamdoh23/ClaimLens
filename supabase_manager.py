@@ -98,3 +98,116 @@ async def verify_user_and_upload(
             status_code=502,
             detail="Evidence could not be saved. Check that the bucket and Storage RLS policy are configured.",
         ) from exc
+
+# ==================== CLAIM AND ANALYSIS DATABASE HELPERS ====================
+
+async def create_claim_with_evidence(
+    *, access_token: str, user_id: str, claim_reference: str | None,
+    insurance_type: str, files: list[dict[str, object]],
+) -> tuple[str, list[dict[str, object]]]:
+    """Create a claim, store each private file, and save its metadata."""
+    from uuid import uuid4
+    import hashlib
+
+    client = await get_supabase_client()
+    user_client = client.with_token(access_token)
+    try:
+        created = await user_client.table("claims").insert({
+            "user_id": user_id,
+            "claim_reference": claim_reference,
+            "insurance_type": insurance_type,
+            "status": "processing",
+        }).select("id").execute()
+        claim_id = str(created.data[0]["id"])
+
+        evidence_rows = []
+        saved_files = []
+        for item in files:
+            content = item["content"]
+            extension = str(item["extension"])
+            filename = str(item["filename"])
+            content_type = str(item["content_type"])
+            storage_path = f"{user_id}/{claim_id}/{uuid4().hex}{extension}"
+            await verify_user_and_upload(
+                access_token=access_token,
+                user_id=user_id,
+                object_path=storage_path,
+                content=content,
+                content_type=content_type,
+            )
+            metadata = {
+                "claim_id": claim_id,
+                "user_id": user_id,
+                "original_filename": filename,
+                "content_type": content_type,
+                "size_bytes": len(content),
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "storage_path": storage_path,
+            }
+            evidence_rows.append(metadata)
+            saved_files.append({**metadata, "content": content, "extension": extension})
+
+        await user_client.table("claim_evidence").insert(evidence_rows).execute()
+        await user_client.table("claim_audit_events").insert({
+            "claim_id": claim_id,
+            "user_id": user_id,
+            "event_type": "claim_created",
+            "details": {"evidence_count": len(evidence_rows)},
+        }).select("id").execute()
+        return claim_id, saved_files
+    except Exception as exc:
+        logger.exception("Could not save claim and evidence metadata for user %s", user_id)
+        raise HTTPException(
+            status_code=503,
+            detail="Claim data could not be saved. Run supabase/schema.sql and check Storage policies.",
+        ) from exc
+
+
+async def save_claim_analysis(
+    *, access_token: str, user_id: str, claim_id: str, result: dict[str, object],
+) -> None:
+    """Persist extracted findings, checks, model output, and report for a claim."""
+    client = await get_supabase_client()
+    user_client = client.with_token(access_token)
+    try:
+        analysis = await user_client.table("claim_analysis_runs").insert({
+            "claim_id": claim_id,
+            "user_id": user_id,
+            "status": "completed",
+            "extracted_findings": result.get("extracted_findings", []),
+            "validation_findings": result.get("validation_findings", {}),
+            "damage_findings": result.get("damage_findings", []),
+            "report_text": result.get("report_text", ""),
+            "llm_provider": os.getenv("LLM_PROVIDER", "groq"),
+            "llm_model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+        }).execute()
+        analysis_id = str(analysis.data[0]["id"])
+        await user_client.table("claims").update({
+            "status": "ready_for_review",
+        }).eq("id", claim_id).eq("user_id", user_id).execute()
+        await user_client.table("claim_audit_events").insert({
+            "claim_id": claim_id,
+            "user_id": user_id,
+            "event_type": "analysis_completed",
+            "details": {"analysis_run_id": analysis_id},
+        }).execute()
+    except Exception as exc:
+        logger.exception("Could not save analysis results for claim %s", claim_id)
+        raise HTTPException(status_code=503, detail="Analysis completed but its results could not be saved.") from exc
+
+async def mark_claim_analysis_failed(*, access_token: str, user_id: str, claim_id: str) -> None:
+    """Mark a saved claim when its analysis workflow stops with an error."""
+    client = await get_supabase_client()
+    user_client = client.with_token(access_token)
+    try:
+        await user_client.table("claims").update({
+            "status": "analysis_failed",
+        }).eq("id", claim_id).eq("user_id", user_id).execute()
+        await user_client.table("claim_audit_events").insert({
+            "claim_id": claim_id,
+            "user_id": user_id,
+            "event_type": "analysis_failed",
+            "details": {},
+        }).execute()
+    except Exception:
+        logger.exception("Could not mark claim %s as failed", claim_id)
