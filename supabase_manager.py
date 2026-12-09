@@ -11,6 +11,8 @@ logger = logging.getLogger(__name__)
 _client: AsyncClient | None = None
 
 
+# ==================== SUPABASE CONFIGURATION ====================
+
 def _supabase_credentials() -> tuple[str, str]:
     url = os.getenv("SUPABASE_URL")
     key = os.getenv("SUPABASE_PUBLISHABLE_KEY") or os.getenv("SUPABASE_ANON_KEY")
@@ -36,6 +38,8 @@ async def get_supabase_client() -> AsyncClient:
         raise HTTPException(status_code=503, detail="Supabase is unavailable.") from exc
     return _client
 
+
+# ==================== SUPABASE AUTH HELPER ====================
 
 async def sign_in_with_password(*, email: str, password: str) -> dict[str, object]:
     """Authenticate through Supabase Auth without storing a session on the API client."""
@@ -72,6 +76,8 @@ async def sign_in_with_password(*, email: str, password: str) -> dict[str, objec
         logger.error("Supabase Auth returned an incomplete sign-in response")
         raise HTTPException(status_code=502, detail="Supabase Auth returned an invalid response.") from exc
 
+
+# ==================== SUPABASE STORAGE HELPER ====================
 
 async def verify_user_and_upload(
     *, access_token: str, user_id: str, object_path: str, content: bytes, content_type: str

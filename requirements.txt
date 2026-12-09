@@ -4,3 +4,10 @@ python-multipart
 supabase
 python-dotenv
 httpx
+pypdf
+paddleocr
+paddlepaddle==3.2.0
+pymupdf
+pillow
+numpy
+ultralytics 
