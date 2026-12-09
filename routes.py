@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, SecretStr
 from pypdf import PdfReader
 
 from supabase_manager import get_supabase_client, sign_in_with_password, verify_user_and_upload
+from report_generator import InvestigationReport, ReportRequest, generate_investigation_report
 
 logger = logging.getLogger(__name__)
 auth_router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -787,3 +788,20 @@ async def analyze_damage_image(
         image_height=image_height,
         detections=detections,
     )
+
+
+@router.post("/generate-report", response_model=InvestigationReport)
+async def generate_report(
+    request: ReportRequest,
+    identity: tuple[str, str] = Depends(_authenticated_user),
+) -> InvestigationReport:
+    """Format supplied analysis findings into a report for human review."""
+    _, user_id = identity
+    try:
+        report = generate_investigation_report(request)
+    except Exception as exc:
+        logger.exception("Investigation report generation failed for user %s", user_id)
+        raise HTTPException(status_code=500, detail="Could not generate the investigation report.") from exc
+
+    logger.info("Generated investigation report for user %s", user_id)
+    return report
