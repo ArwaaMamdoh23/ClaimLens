@@ -1,14 +1,19 @@
 
 import logging
+import os
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from langgraph.graph import END, START, StateGraph
 from llm_gateway import generate_report_text
+from pydantic import BaseModel, Field
 from supabase_manager import (
+    add_evidence_to_claim,
     create_claim_with_evidence,
+    get_local_identity,
+    get_supabase_client,
     mark_claim_analysis_failed,
     save_claim_analysis,
 )
@@ -17,7 +22,6 @@ from routes import (
     ALLOWED_TYPES,
     MAX_FILE_BYTES,
     EvidenceTextDocument,
-    _authenticated_user,
     _safe_original_name,
     _validate_signature,
     _predict_car_damage,
@@ -32,6 +36,21 @@ from routes import (
 
 logger = logging.getLogger(__name__)
 workflow_router = APIRouter(prefix="/evidence", tags=["Claim investigation"])
+
+
+class InvestigatorReviewRequest(BaseModel):
+    action: Literal[
+        "confirmed",
+        "dismissed",
+        "amended",
+        "requested_more_evidence",
+        "no_more_evidence",
+        "completed",
+    ]
+    finding_reference: str | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=2000)
+    requested_evidence: list[str] = Field(default_factory=list, max_length=30)
+    amended_value: Any | None = None
 
 _WORKFLOW_REQUESTS: dict[str, list[float]] = {}
 
@@ -192,10 +211,10 @@ async def investigate_claim(
     required_evidence: list[str] = Form(default=[]),
     submitted_evidence: list[str] = Form(default=[]),
     claim_reference: str | None = Form(default=None, max_length=100),
-    identity: tuple[str, str] = Depends(_authenticated_user),
+    identity: tuple[str, str] = Depends(get_local_identity),
 ) -> dict[str, Any]:
     """Run the evidence workflow and return a report for human review."""
-    access_token, user_id = identity
+    _, user_id = identity
     _check_workflow_rate_limit(user_id)
     if not files or len(files) > 10:
         raise HTTPException(status_code=400, detail="Upload between 1 and 10 evidence files.")
@@ -221,7 +240,6 @@ async def investigate_claim(
         })
 
     claim_id, saved_files = await create_claim_with_evidence(
-        access_token=access_token,
         user_id=user_id,
         claim_reference=claim_reference,
         insurance_type=insurance_type,
@@ -239,13 +257,13 @@ async def investigate_claim(
     try:
         result = await run_in_threadpool(claim_graph.invoke, initial_state)
     except RuntimeError as exc:
-        await mark_claim_analysis_failed(access_token=access_token, user_id=user_id, claim_id=claim_id)
+        await mark_claim_analysis_failed( user_id=user_id, claim_id=claim_id)
         if "GROQ_API_KEY" in str(exc):
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         logger.exception("Claim workflow configuration error for user %s", user_id)
         raise HTTPException(status_code=503, detail="The claim workflow is not configured.") from exc
     except Exception as exc:
-        await mark_claim_analysis_failed(access_token=access_token, user_id=user_id, claim_id=claim_id)
+        await mark_claim_analysis_failed( user_id=user_id, claim_id=claim_id)
         logger.exception("Claim workflow failed for user %s", user_id)
         raise HTTPException(status_code=502, detail="Claim analysis could not be completed.") from exc
 
@@ -256,6 +274,8 @@ async def investigate_claim(
             "field_conflicts": result.get("field_conflicts", []),
             "missing_evidence": result.get("missing_evidence", []),
             "processing_errors": result.get("extraction_errors", []) + result.get("analysis_errors", []),
+            "required_evidence": required_evidence,
+            "submitted_evidence": submitted_evidence or [item["filename"] for item in evidence],
         },
         "damage_findings": {
             "analysis_completed": result.get("damage_analysis_completed", False),
@@ -265,13 +285,12 @@ async def investigate_claim(
     }
     try:
         await save_claim_analysis(
-            access_token=access_token,
             user_id=user_id,
             claim_id=claim_id,
             result=saved_analysis,
         )
     except HTTPException:
-        await mark_claim_analysis_failed(access_token=access_token, user_id=user_id, claim_id=claim_id)
+        await mark_claim_analysis_failed( user_id=user_id, claim_id=claim_id)
         raise
 
     logger.info("Completed claim evidence workflow for user %s", user_id)
@@ -289,6 +308,321 @@ async def investigate_claim(
         "report": result.get("report_text", ""),
         "human_review_required": True,
     }
+
+
+@workflow_router.post("/claims/{claim_id}/add-evidence")
+async def add_evidence_and_reanalyze(
+    claim_id: str,
+    files: list[UploadFile] = File(..., description="Additional PDF, JPEG, or PNG evidence"),
+    evidence_types: list[str] = Form(default=[]),
+    identity: tuple[str, str] = Depends(get_local_identity),
+) -> dict[str, Any]:
+    """Attach new evidence to a saved claim and rerun the analysis on all files."""
+    _, user_id = identity
+    _check_workflow_rate_limit(user_id)
+    if not files or len(files) > 10:
+        raise HTTPException(status_code=400, detail="Upload between 1 and 10 additional files.")
+
+    client = await get_supabase_client()
+    user_client = client
+    try:
+        claim_response = await (
+            user_client.table("claims")
+            .select("id,claim_reference,insurance_type,status")
+            .eq("id", claim_id)
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if not claim_response.data:
+            raise HTTPException(status_code=404, detail="Saved claim not found.")
+        claim = claim_response.data[0]
+        if claim.get("status") != "awaiting_more_evidence":
+            raise HTTPException(status_code=409, detail="This claim is not waiting for additional evidence.")
+        evidence_response = await (
+            user_client.table("claim_evidence")
+            .select("original_filename,content_type,storage_path")
+            .eq("claim_id", claim_id)
+            .eq("user_id", user_id)
+            .order("created_at")
+            .execute()
+        )
+        analysis_response = await (
+            user_client.table("claim_analysis_runs")
+            .select("validation_findings")
+            .eq("claim_id", claim_id)
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Could not load claim %s before adding evidence", claim_id)
+        raise HTTPException(status_code=503, detail="Saved claim data is unavailable.") from exc
+
+    bucket = os.getenv("SUPABASE_STORAGE_BUCKET", "claim-evidence")
+    combined_evidence = []
+    try:
+        for item in evidence_response.data or []:
+            content = await user_client.storage.from_(bucket).download(item["storage_path"])
+            filename = item["original_filename"]
+            combined_evidence.append({
+                "filename": filename,
+                "extension": Path(filename).suffix.lower(),
+                "content": content,
+                "content_type": item["content_type"],
+            })
+    except Exception as exc:
+        logger.exception("Could not retrieve existing evidence for claim %s", claim_id)
+        raise HTTPException(status_code=503, detail="Existing evidence could not be loaded for reanalysis.") from exc
+
+    new_evidence = []
+    for upload in files:
+        filename = _safe_original_name(upload.filename)
+        extension = Path(filename).suffix.lower()
+        supported_types = ALLOWED_TYPES.get(extension)
+        if supported_types is None or upload.content_type not in supported_types:
+            raise HTTPException(status_code=415, detail=f"{filename}: unsupported evidence file type.")
+        content = await upload.read(MAX_FILE_BYTES + 1)
+        await upload.close()
+        if len(content) > MAX_FILE_BYTES:
+            raise HTTPException(status_code=413, detail=f"{filename}: maximum file size is 20 MB.")
+        if not _validate_signature(extension, content):
+            raise HTTPException(status_code=422, detail=f"{filename}: file content does not match its type.")
+        new_evidence.append({
+            "filename": filename,
+            "extension": extension,
+            "content": content,
+            "content_type": upload.content_type,
+        })
+
+    saved_new_files = await add_evidence_to_claim(
+        user_id=user_id,
+        claim_id=claim_id,
+        files=new_evidence,
+    )
+    combined_evidence.extend(saved_new_files)
+
+    previous_validation = (
+        analysis_response.data[0].get("validation_findings", {})
+        if analysis_response.data else {}
+    )
+    required_evidence = previous_validation.get("required_evidence", [])
+    previous_submitted = previous_validation.get("submitted_evidence", [])
+    if not previous_submitted:
+        previous_submitted = [item["original_filename"] for item in evidence_response.data or []]
+    new_types = [item.strip() for item in evidence_types if item.strip()]
+    submitted_evidence = previous_submitted + (new_types or [item["filename"] for item in new_evidence])
+
+    try:
+        await user_client.table("claims").update({"status": "processing"}).eq(
+            "id", claim_id
+        ).eq("user_id", user_id).execute()
+        state: ClaimAnalysisState = {
+            "claim_reference": claim.get("claim_reference"),
+            "insurance_type": claim["insurance_type"],
+            "evidence": combined_evidence,
+            "evidence_names": [item["filename"] for item in combined_evidence],
+            "required_evidence": required_evidence,
+            "submitted_evidence": submitted_evidence,
+        }
+        result = await run_in_threadpool(claim_graph.invoke, state)
+        saved_analysis = {
+            "extracted_findings": result.get("structured_findings", []) + result.get("date_findings", []),
+            "validation_findings": {
+                "date_conflicts": result.get("date_conflicts", []),
+                "field_conflicts": result.get("field_conflicts", []),
+                "missing_evidence": result.get("missing_evidence", []),
+                "processing_errors": result.get("extraction_errors", []) + result.get("analysis_errors", []),
+                "required_evidence": required_evidence,
+                "submitted_evidence": submitted_evidence,
+            },
+            "damage_findings": {
+                "analysis_completed": result.get("damage_analysis_completed", False),
+                "detections": result.get("damage_detections", []),
+            },
+            "report_text": result.get("report_text", ""),
+        }
+        await save_claim_analysis(
+            user_id=user_id,
+            claim_id=claim_id,
+            result=saved_analysis,
+        )
+    except Exception as exc:
+        await mark_claim_analysis_failed( user_id=user_id, claim_id=claim_id)
+        logger.exception("Reanalysis failed for claim %s", claim_id)
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(status_code=502, detail="Claim reanalysis could not be completed.") from exc
+
+    logger.info("Added evidence and reran analysis for claim %s", claim_id)
+    return {
+        "claim_id": claim_id,
+        "claim_reference": claim.get("claim_reference"),
+        "insurance_type": claim["insurance_type"],
+        "evidence_files": [item["filename"] for item in combined_evidence],
+        "date_conflicts": result.get("date_conflicts", []),
+        "field_conflicts": result.get("field_conflicts", []),
+        "missing_evidence": result.get("missing_evidence", []),
+        "damage_analysis_completed": result.get("damage_analysis_completed", False),
+        "damage_detections": result.get("damage_detections", []),
+        "processing_errors": result.get("extraction_errors", []) + result.get("analysis_errors", []),
+        "report": result.get("report_text", ""),
+        "human_review_required": True,
+    }
+
+
+@workflow_router.get("/claims")
+async def list_saved_claims(
+    identity: tuple[str, str] = Depends(get_local_identity),
+) -> dict[str, Any]:
+    """List the signed-in user's recent saved claims."""
+    _, user_id = identity
+    _check_workflow_rate_limit(user_id)
+    client = await get_supabase_client()
+    user_client = client
+    try:
+        response = await (
+            user_client.table("claims")
+            .select("id,claim_reference,insurance_type,status,created_at,updated_at")
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .limit(50)
+            .execute()
+        )
+    except Exception as exc:
+        logger.exception("Could not list claims for user %s", user_id)
+        raise HTTPException(status_code=503, detail="Saved claims are unavailable.") from exc
+    return {"claims": response.data or []}
+
+
+@workflow_router.get("/claims/{claim_id}")
+async def get_saved_claim(
+    claim_id: str,
+    identity: tuple[str, str] = Depends(get_local_identity),
+) -> dict[str, Any]:
+    """Return one saved claim with evidence metadata and its latest analysis."""
+    _, user_id = identity
+    _check_workflow_rate_limit(user_id)
+    client = await get_supabase_client()
+    user_client = client
+    try:
+        claim_response = await (
+            user_client.table("claims")
+            .select("id,claim_reference,insurance_type,status,created_at,updated_at")
+            .eq("id", claim_id)
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if not claim_response.data:
+            raise HTTPException(status_code=404, detail="Saved claim not found.")
+        evidence_response = await (
+            user_client.table("claim_evidence")
+            .select("id,original_filename,content_type,size_bytes,sha256,storage_path,created_at")
+            .eq("claim_id", claim_id)
+            .eq("user_id", user_id)
+            .order("created_at")
+            .execute()
+        )
+        analysis_response = await (
+            user_client.table("claim_analysis_runs")
+            .select("id,status,extracted_findings,validation_findings,damage_findings,report_text,llm_provider,llm_model,created_at")
+            .eq("claim_id", claim_id)
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        review_response = await (
+            user_client.table("claim_review_actions")
+            .select("id,analysis_run_id,action,finding_reference,note,amended_value,created_at")
+            .eq("claim_id", claim_id)
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Could not load claim %s for user %s", claim_id, user_id)
+        raise HTTPException(status_code=503, detail="Saved claim details are unavailable.") from exc
+
+    return {
+        "claim": claim_response.data[0],
+        "evidence": evidence_response.data or [],
+        "analysis": analysis_response.data[0] if analysis_response.data else None,
+        "review_actions": review_response.data or [],
+    }
+
+
+@workflow_router.post("/claims/{claim_id}/review-actions", status_code=201)
+async def record_review_action(
+    claim_id: str,
+    request: InvestigatorReviewRequest,
+    identity: tuple[str, str] = Depends(get_local_identity),
+) -> dict[str, Any]:
+    """Save an investigator action without making an automated claim decision."""
+    _, user_id = identity
+    _check_workflow_rate_limit(user_id)
+    if request.action == "requested_more_evidence" and not request.requested_evidence:
+        raise HTTPException(status_code=422, detail="List the evidence being requested.")
+    if request.action in ("confirmed", "dismissed", "amended") and not request.finding_reference:
+        raise HTTPException(status_code=422, detail="Provide the finding being reviewed.")
+    if request.action == "amended" and request.amended_value is None:
+        raise HTTPException(status_code=422, detail="Provide the corrected finding value.")
+
+    client = await get_supabase_client()
+    user_client = client
+    try:
+        owned_claim = await (
+            user_client.table("claims")
+            .select("id")
+            .eq("id", claim_id)
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if not owned_claim.data:
+            raise HTTPException(status_code=404, detail="Saved claim not found.")
+
+        amended_value = request.amended_value
+        if request.action == "requested_more_evidence":
+            amended_value = {"requested_evidence": request.requested_evidence}
+        action_row = await user_client.table("claim_review_actions").insert({
+            "claim_id": claim_id,
+            "user_id": user_id,
+            "action": request.action,
+            "finding_reference": request.finding_reference,
+            "note": request.note,
+            "amended_value": amended_value,
+        }).select("id").execute()
+
+        if request.action == "requested_more_evidence":
+            await user_client.table("claims").update({"status": "awaiting_more_evidence"}).eq(
+                "id", claim_id
+            ).eq("user_id", user_id).execute()
+        elif request.action in ("no_more_evidence", "completed"):
+            new_status = "ready_for_review" if request.action == "no_more_evidence" else "reviewed"
+            await user_client.table("claims").update({"status": new_status}).eq(
+                "id", claim_id
+            ).eq("user_id", user_id).execute()
+
+        await user_client.table("claim_audit_events").insert({
+            "claim_id": claim_id,
+            "user_id": user_id,
+            "event_type": "investigator_review_action",
+            "details": {"action": request.action, "review_action_id": action_row.data[0]["id"]},
+        }).execute()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Could not save review action for claim %s", claim_id)
+        raise HTTPException(status_code=503, detail="The review action could not be saved.") from exc
+
+    return {"saved": True, "action": request.action, "claim_id": claim_id}
 
 
 

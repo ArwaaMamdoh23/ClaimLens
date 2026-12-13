@@ -1,7 +1,6 @@
 import logging
 import os
 
-import httpx
 from dotenv import load_dotenv
 from fastapi import HTTPException
 from supabase import AsyncClient, create_async_client
@@ -9,17 +8,18 @@ from supabase import AsyncClient, create_async_client
 load_dotenv()
 logger = logging.getLogger(__name__)
 _client: AsyncClient | None = None
+_local_user_id: str | None = None
 
 
 # ==================== SUPABASE CONFIGURATION ====================
 
 def _supabase_credentials() -> tuple[str, str]:
     url = os.getenv("SUPABASE_URL")
-    key = os.getenv("SUPABASE_PUBLISHABLE_KEY") or os.getenv("SUPABASE_ANON_KEY")
+    key = os.getenv("SUPABASE_SECRET_KEY")
     if not url or not key:
         raise HTTPException(
             status_code=503,
-            detail="Supabase is not configured. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY.",
+            detail="Supabase server access is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY.",
         )
     return url.rstrip("/"), key
 
@@ -39,52 +39,33 @@ async def get_supabase_client() -> AsyncClient:
     return _client
 
 
-# ==================== SUPABASE AUTH HELPER ====================
+async def get_local_identity() -> tuple[str, str]:
+    """Return a project user ID for local development without requiring login."""
+    global _local_user_id
+    if _local_user_id is not None:
+        return "", _local_user_id
 
-async def sign_in_with_password(*, email: str, password: str) -> dict[str, object]:
-    """Authenticate through Supabase Auth without storing a session on the API client."""
-    url, key = _supabase_credentials()
+    client = await get_supabase_client()
     try:
-        async with httpx.AsyncClient(timeout=15.0) as http_client:
-            response = await http_client.post(
-                f"{url}/auth/v1/token?grant_type=password",
-                headers={"apikey": key},
-                json={"email": email, "password": password},
-            )
-    except httpx.RequestError as exc:
-        logger.warning("Supabase Auth could not be reached")
-        raise HTTPException(status_code=502, detail="Supabase Auth is unavailable.") from exc
+        users = await client.auth.admin.list_users(page=1, per_page=1)
+    except Exception as exc:
+        logger.exception("Could not find the local ClaimLens owner")
+        raise HTTPException(status_code=503, detail="Could not initialize the local project owner.") from exc
+    if not users:
+        raise HTTPException(status_code=503, detail="Create one Supabase Auth user before using local mode.")
 
-    if response.status_code in (400, 401):
-        raise HTTPException(status_code=401, detail="Invalid email or password.")
-    if response.is_error:
-        logger.error("Supabase Auth sign-in failed with status %s", response.status_code)
-        raise HTTPException(status_code=502, detail="Supabase Auth could not complete sign-in.")
-
-    try:
-        data = response.json()
-        user = data["user"]
-        return {
-            "access_token": data["access_token"],
-            "refresh_token": data["refresh_token"],
-            "token_type": data.get("token_type", "bearer"),
-            "expires_in": data["expires_in"],
-            "user_id": str(user["id"]),
-            "email": user.get("email", email),
-        }
-    except (KeyError, TypeError, ValueError) as exc:
-        logger.error("Supabase Auth returned an incomplete sign-in response")
-        raise HTTPException(status_code=502, detail="Supabase Auth returned an invalid response.") from exc
+    _local_user_id = str(users[0].id)
+    return "", _local_user_id
 
 
 # ==================== SUPABASE STORAGE HELPER ====================
 
 async def verify_user_and_upload(
-    *, access_token: str, user_id: str, object_path: str, content: bytes, content_type: str
+    *, user_id: str, object_path: str, content: bytes, content_type: str
 ) -> None:
-    """Upload one evidence file using the authenticated user's JWT (RLS applies)."""
+    """Upload one evidence file using the server client for local development."""
     client = await get_supabase_client()
-    user_client = client.with_token(access_token)
+    user_client = client
     bucket = os.getenv("SUPABASE_STORAGE_BUCKET", "claim-evidence")
     try:
         await user_client.storage.from_(bucket).upload(
@@ -102,7 +83,7 @@ async def verify_user_and_upload(
 # ==================== CLAIM AND ANALYSIS DATABASE HELPERS ====================
 
 async def create_claim_with_evidence(
-    *, access_token: str, user_id: str, claim_reference: str | None,
+    *, user_id: str, claim_reference: str | None,
     insurance_type: str, files: list[dict[str, object]],
 ) -> tuple[str, list[dict[str, object]]]:
     """Create a claim, store each private file, and save its metadata."""
@@ -110,7 +91,7 @@ async def create_claim_with_evidence(
     import hashlib
 
     client = await get_supabase_client()
-    user_client = client.with_token(access_token)
+    user_client = client
     try:
         created = await user_client.table("claims").insert({
             "user_id": user_id,
@@ -129,7 +110,6 @@ async def create_claim_with_evidence(
             content_type = str(item["content_type"])
             storage_path = f"{user_id}/{claim_id}/{uuid4().hex}{extension}"
             await verify_user_and_upload(
-                access_token=access_token,
                 user_id=user_id,
                 object_path=storage_path,
                 content=content,
@@ -163,12 +143,61 @@ async def create_claim_with_evidence(
         ) from exc
 
 
+async def add_evidence_to_claim(
+    *, user_id: str, claim_id: str, files: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """Store additional private files and attach their metadata to an existing claim."""
+    from uuid import uuid4
+    import hashlib
+
+    client = await get_supabase_client()
+    user_client = client
+    try:
+        metadata_rows = []
+        saved_files = []
+        for item in files:
+            content = item["content"]
+            extension = str(item["extension"])
+            filename = str(item["filename"])
+            content_type = str(item["content_type"])
+            storage_path = f"{user_id}/{claim_id}/{uuid4().hex}{extension}"
+            await verify_user_and_upload(
+                user_id=user_id,
+                object_path=storage_path,
+                content=content,
+                content_type=content_type,
+            )
+            metadata = {
+                "claim_id": claim_id,
+                "user_id": user_id,
+                "original_filename": filename,
+                "content_type": content_type,
+                "size_bytes": len(content),
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "storage_path": storage_path,
+            }
+            metadata_rows.append(metadata)
+            saved_files.append({**metadata, "content": content, "extension": extension})
+
+        await user_client.table("claim_evidence").insert(metadata_rows).execute()
+        await user_client.table("claim_audit_events").insert({
+            "claim_id": claim_id,
+            "user_id": user_id,
+            "event_type": "additional_evidence_added",
+            "details": {"evidence_count": len(metadata_rows)},
+        }).execute()
+        return saved_files
+    except Exception as exc:
+        logger.exception("Could not attach additional evidence to claim %s", claim_id)
+        raise HTTPException(status_code=503, detail="Additional evidence could not be saved.") from exc
+
+
 async def save_claim_analysis(
-    *, access_token: str, user_id: str, claim_id: str, result: dict[str, object],
+    *, user_id: str, claim_id: str, result: dict[str, object],
 ) -> None:
     """Persist extracted findings, checks, model output, and report for a claim."""
     client = await get_supabase_client()
-    user_client = client.with_token(access_token)
+    user_client = client
     try:
         analysis = await user_client.table("claim_analysis_runs").insert({
             "claim_id": claim_id,
@@ -180,7 +209,7 @@ async def save_claim_analysis(
             "report_text": result.get("report_text", ""),
             "llm_provider": os.getenv("LLM_PROVIDER", "groq"),
             "llm_model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
-        }).execute()
+        }).select("id").execute()
         analysis_id = str(analysis.data[0]["id"])
         await user_client.table("claims").update({
             "status": "ready_for_review",
@@ -195,10 +224,10 @@ async def save_claim_analysis(
         logger.exception("Could not save analysis results for claim %s", claim_id)
         raise HTTPException(status_code=503, detail="Analysis completed but its results could not be saved.") from exc
 
-async def mark_claim_analysis_failed(*, access_token: str, user_id: str, claim_id: str) -> None:
+async def mark_claim_analysis_failed(*, user_id: str, claim_id: str) -> None:
     """Mark a saved claim when its analysis workflow stops with an error."""
     client = await get_supabase_client()
-    user_client = client.with_token(access_token)
+    user_client = client
     try:
         await user_client.table("claims").update({
             "status": "analysis_failed",

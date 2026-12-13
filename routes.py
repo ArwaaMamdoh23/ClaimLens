@@ -7,17 +7,14 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
-from supabase_manager import get_supabase_client, sign_in_with_password, verify_user_and_upload
+from supabase_manager import get_local_identity, verify_user_and_upload
 from report_generator import InvestigationReport, ReportRequest, generate_investigation_report
 
 logger = logging.getLogger(__name__)
-auth_router = APIRouter(prefix="/auth", tags=["Authentication"])
 router = APIRouter(prefix="/evidence", tags=["Evidence"])
-bearer = HTTPBearer(auto_error=False)
 MAX_FILE_BYTES = 20 * 1024 * 1024
 ALLOWED_TYPES = {
     ".pdf": ("application/pdf",),
@@ -28,24 +25,6 @@ ALLOWED_TYPES = {
 
 
 # ==================== PYDANTIC REQUEST/RESPONSE MODELS ====================
-
-class LoginRequest(BaseModel):
-    email: str = Field(
-        min_length=3,
-        max_length=254,
-        pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
-    )
-    password: SecretStr = Field(min_length=1, max_length=128)
-
-
-class LoginResponse(BaseModel):
-    access_token: str
-    refresh_token: str
-    token_type: str
-    expires_in: int
-    user_id: str
-    email: str
-
 
 class UploadedEvidence(BaseModel):
     original_filename: str
@@ -70,18 +49,6 @@ class ImageTextResponse(BaseModel):
     filename: str
     extracted_text: str
     has_text: bool
-
-
-# ==================== AUTHENTICATION ENDPOINT ====================
-
-@auth_router.post("/login", response_model=LoginResponse)
-async def login(credentials: LoginRequest) -> LoginResponse:
-    """Sign in an existing Supabase Auth user and return their session tokens."""
-    result = await sign_in_with_password(
-        email=credentials.email.strip().lower(),
-        password=credentials.password.get_secret_value(),
-    )
-    return LoginResponse(**result)
 
 
 # ==================== OCR AND DOCUMENT EXTRACTION HELPERS ====================
@@ -156,30 +123,12 @@ def _safe_original_name(filename: str | None) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", name)[:120] or "evidence"
 
 
-async def _authenticated_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-) -> tuple[str, str]:
-    if credentials is None or credentials.scheme.lower() != "bearer":
-        raise HTTPException(status_code=401, detail="A valid Supabase access token is required.")
-
-    client = await get_supabase_client()
-    try:
-        response = await client.auth.get_user(credentials.credentials)
-        user = response.user
-        if user is None:
-            raise ValueError("No user in auth response")
-        return credentials.credentials, str(user.id)
-    except Exception as exc:
-        logger.info("Rejected an invalid Supabase access token")
-        raise HTTPException(status_code=401, detail="Invalid or expired access token.") from exc
-
-
 # ==================== PDF EXTRACTION ENDPOINT ====================
 
 @router.post("/extract-pdf", response_model=PdfExtractionResponse)
 async def extract_pdf(
     file: UploadFile = File(..., description="A PDF evidence file"),
-    identity: tuple[str, str] = Depends(_authenticated_user),
+    identity: tuple[str, str] = Depends(get_local_identity),
 ) -> PdfExtractionResponse:
     """Extract selectable text from an authenticated user's PDF evidence."""
     del identity  # Require authentication; this endpoint does not persist the file.
@@ -211,13 +160,13 @@ async def extract_pdf(
 @router.post("/upload", response_model=EvidenceUploadResponse, status_code=201)
 async def upload_evidence(
     files: list[UploadFile] = File(..., description="PDF, JPEG, or PNG evidence files"),
-    identity: tuple[str, str] = Depends(_authenticated_user),
+    identity: tuple[str, str] = Depends(get_local_identity),
 ) -> EvidenceUploadResponse:
     """Save claim evidence to the private Supabase Storage bucket."""
     if not files:
         raise HTTPException(status_code=400, detail="Upload at least one evidence file.")
 
-    access_token, user_id = identity
+    _, user_id = identity
     uploaded: list[UploadedEvidence] = []
     for upload in files:
         original_name = _safe_original_name(upload.filename)
@@ -238,7 +187,6 @@ async def upload_evidence(
         storage_name = f"{uuid4().hex}{extension}"
         storage_path = f"{user_id}/{storage_name}"
         await verify_user_and_upload(
-            access_token=access_token,
             user_id=user_id,
             object_path=storage_path,
             content=content,
@@ -260,7 +208,7 @@ async def upload_evidence(
 @router.post("/extract-image", response_model=ImageTextResponse)
 async def extract_image_text(
     file: UploadFile = File(..., description="A PNG or JPEG evidence image"),
-    identity: tuple[str, str] = Depends(_authenticated_user),
+    identity: tuple[str, str] = Depends(get_local_identity),
 ) -> ImageTextResponse:
     """Extract visible text from an authenticated user's evidence image."""
     del identity
@@ -503,7 +451,7 @@ def _check_date_comparison_rate_limit(user_id: str) -> None:
 @router.post("/compare-dates", response_model=DateComparisonResponse)
 async def compare_dates(
     request: DateComparisonRequest,
-    identity: tuple[str, str] = Depends(_authenticated_user),
+    identity: tuple[str, str] = Depends(get_local_identity),
 ) -> DateComparisonResponse:
     """Extract dates and flag possible same-field conflicts for investigator review."""
     _, user_id = identity
@@ -554,7 +502,7 @@ def extract_pdf_page_texts(pdf_bytes: bytes) -> list[str]:
 @router.post("/analyze-date-evidence", response_model=DateComparisonResponse)
 async def analyze_date_evidence(
     files: list[UploadFile] = File(..., description="PDF, JPEG, or PNG evidence files"),
-    identity: tuple[str, str] = Depends(_authenticated_user),
+    identity: tuple[str, str] = Depends(get_local_identity),
 ) -> DateComparisonResponse:
     """Extract text from an evidence bundle and compare labeled incident dates."""
     _, user_id = identity
@@ -640,7 +588,7 @@ def check_missing_evidence(
 @router.post("/check-completeness", response_model=EvidenceCompletenessResponse)
 async def check_evidence_completeness(
     request: EvidenceCompletenessRequest,
-    identity: tuple[str, str] = Depends(_authenticated_user),
+    identity: tuple[str, str] = Depends(get_local_identity),
 ) -> EvidenceCompletenessResponse:
     """Compare submitted evidence labels with configured requirements."""
     _, user_id = identity
@@ -751,7 +699,7 @@ def _predict_car_damage(image_bytes: bytes) -> tuple[int, int, list[DamageDetect
 @router.post("/analyze-damage", response_model=DamageAnalysisResponse)
 async def analyze_damage_image(
     file: UploadFile = File(..., description="A PNG or JPEG car image"),
-    identity: tuple[str, str] = Depends(_authenticated_user),
+    identity: tuple[str, str] = Depends(get_local_identity),
 ) -> DamageAnalysisResponse:
     """Detect and locate visible car damage for an authenticated user."""
     _, user_id = identity
@@ -793,7 +741,7 @@ async def analyze_damage_image(
 @router.post("/generate-report", response_model=InvestigationReport)
 async def generate_report(
     request: ReportRequest,
-    identity: tuple[str, str] = Depends(_authenticated_user),
+    identity: tuple[str, str] = Depends(get_local_identity),
 ) -> InvestigationReport:
     """Format supplied analysis findings into a report for human review."""
     _, user_id = identity
