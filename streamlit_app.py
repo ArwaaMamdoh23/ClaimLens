@@ -8,46 +8,13 @@ st.set_page_config(page_title="ClaimLens", page_icon="🔎", layout="wide")
 st.title("ClaimLens")
 st.caption("Evidence analysis for investigator review")
 
-if "access_token" not in st.session_state:
-    st.session_state.access_token = ""
 if "investigation_result" not in st.session_state:
     st.session_state.investigation_result = None
 
 with st.sidebar:
     st.header("Connection")
     api_url = st.text_input("FastAPI address", value="http://127.0.0.1:8000").rstrip("/")
-    if st.session_state.access_token:
-        st.success("Signed in")
-        if st.button("Log out"):
-            st.session_state.access_token = ""
-            st.session_state.investigation_result = None
-            st.session_state.saved_claims = []
-            st.session_state.opened_claim = None
-            st.rerun()
-    else:
-        st.subheader("Investigator login")
-        with st.form("login_form"):
-            email = st.text_input("Email")
-            password = st.text_input("Password", type="password")
-            login_clicked = st.form_submit_button("Log in", use_container_width=True)
-        if login_clicked:
-            try:
-                response = httpx.post(
-                    f"{api_url}/auth/login",
-                    json={"email": email, "password": password},
-                    timeout=30,
-                )
-                if response.is_success:
-                    st.session_state.access_token = response.json()["access_token"]
-                    st.rerun()
-                else:
-                    st.error(response.json().get("detail", "Login failed."))
-            except httpx.HTTPError:
-                st.error("Could not connect to the API. Check that FastAPI is running.")
-
-if not st.session_state.access_token:
-    st.info("Log in with your ClaimLens account to review a claim.")
-    st.stop()
+    st.caption("Local development mode: sign-in is disabled.")
 
 st.header("Submit evidence")
 with st.form("investigation_form"):
@@ -84,7 +51,6 @@ if submit_clicked:
             ("files", (upload.name, upload.getvalue(), upload.type or "application/octet-stream"))
             for upload in uploads
         ]
-        headers = {"Authorization": f"Bearer {st.session_state.access_token}"}
         try:
             with st.spinner("Reading and analyzing evidence. This may take a few minutes..."):
                 response = httpx.post(
@@ -149,7 +115,6 @@ if st.button("Refresh saved claims"):
     try:
         response = httpx.get(
             f"{api_url}/evidence/claims",
-            headers={"Authorization": f"Bearer {st.session_state.access_token}"},
             timeout=30,
         )
         if response.is_success:
@@ -170,7 +135,6 @@ if saved_claims:
         try:
             response = httpx.get(
                 f"{api_url}/evidence/claims/{claim_labels[selected_label]}",
-                headers={"Authorization": f"Bearer {st.session_state.access_token}"},
                 timeout=30,
             )
             if response.is_success:
@@ -258,21 +222,18 @@ if opened_claim:
                             f"{api_url}/evidence/claims/{opened_claim['claim']['id']}/add-evidence",
                             data=form_data,
                             files=upload_files,
-                            headers={"Authorization": f"Bearer {st.session_state.access_token}"},
                             timeout=900,
                         )
                     if response.is_success:
                         st.success("New evidence was saved and the claim was reanalyzed.")
                         refreshed = httpx.get(
                             f"{api_url}/evidence/claims/{opened_claim['claim']['id']}",
-                            headers={"Authorization": f"Bearer {st.session_state.access_token}"},
                             timeout=30,
                         )
                         if refreshed.is_success:
                             st.session_state.opened_claim = refreshed.json()
                         claims_response = httpx.get(
                             f"{api_url}/evidence/claims",
-                            headers={"Authorization": f"Bearer {st.session_state.access_token}"},
                             timeout=30,
                         )
                         if claims_response.is_success:
@@ -313,14 +274,12 @@ if opened_claim:
             response = httpx.post(
                 f"{api_url}/evidence/claims/{opened_claim['claim']['id']}/review-actions",
                 json=payload,
-                headers={"Authorization": f"Bearer {st.session_state.access_token}"},
                 timeout=30,
             )
             if response.is_success:
                 st.success("Review action saved.")
                 refreshed = httpx.get(
                     f"{api_url}/evidence/claims/{opened_claim['claim']['id']}",
-                    headers={"Authorization": f"Bearer {st.session_state.access_token}"},
                     timeout=30,
                 )
                 if refreshed.is_success:
