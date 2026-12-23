@@ -83,7 +83,7 @@ async def verify_user_and_upload(
 # ==================== CLAIM AND ANALYSIS DATABASE HELPERS ====================
 
 async def create_claim_with_evidence(
-    *, user_id: str, claim_reference: str | None,
+    *, user_id: str, incident_description: str | None,
     insurance_type: str, files: list[dict[str, object]],
 ) -> tuple[str, list[dict[str, object]]]:
     """Create a claim, store each private file, and save its metadata."""
@@ -95,7 +95,7 @@ async def create_claim_with_evidence(
     try:
         created = await user_client.table("claims").insert({
             "user_id": user_id,
-            "claim_reference": claim_reference,
+            "incident_description": incident_description,
             "insurance_type": insurance_type,
             "status": "processing",
         }).select("id").execute()
@@ -125,7 +125,12 @@ async def create_claim_with_evidence(
                 "storage_path": storage_path,
             }
             evidence_rows.append(metadata)
-            saved_files.append({**metadata, "content": content, "extension": extension})
+            saved_files.append({
+                **metadata,
+                "filename": filename,
+                "content": content,
+                "extension": extension,
+            })
 
         await user_client.table("claim_evidence").insert(evidence_rows).execute()
         await user_client.table("claim_audit_events").insert({
@@ -135,11 +140,13 @@ async def create_claim_with_evidence(
             "details": {"evidence_count": len(evidence_rows)},
         }).select("id").execute()
         return claim_id, saved_files
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Could not save claim and evidence metadata for user %s", user_id)
         raise HTTPException(
             status_code=503,
-            detail="Claim data could not be saved. Run supabase/schema.sql and check Storage policies.",
+            detail="Claim database save failed. Check that the current Supabase schema is applied.",
         ) from exc
 
 
@@ -177,7 +184,12 @@ async def add_evidence_to_claim(
                 "storage_path": storage_path,
             }
             metadata_rows.append(metadata)
-            saved_files.append({**metadata, "content": content, "extension": extension})
+            saved_files.append({
+                **metadata,
+                "filename": filename,
+                "content": content,
+                "extension": extension,
+            })
 
         await user_client.table("claim_evidence").insert(metadata_rows).execute()
         await user_client.table("claim_audit_events").insert({
@@ -194,35 +206,40 @@ async def add_evidence_to_claim(
 
 async def save_claim_analysis(
     *, user_id: str, claim_id: str, result: dict[str, object],
-) -> None:
-    """Persist extracted findings, checks, model output, and report for a claim."""
+    status: str = "completed",
+) -> str:
+    """Persist findings and return the analysis run ID."""
+    if status not in {"awaiting_review", "completed"}:
+        raise ValueError("Unsupported analysis status.")
     client = await get_supabase_client()
     user_client = client
     try:
         analysis = await user_client.table("claim_analysis_runs").insert({
             "claim_id": claim_id,
             "user_id": user_id,
-            "status": "completed",
+            "status": status,
             "extracted_findings": result.get("extracted_findings", []),
             "validation_findings": result.get("validation_findings", {}),
             "damage_findings": result.get("damage_findings", []),
-            "report_text": result.get("report_text", ""),
+            "report_text": result.get("report_text") or None,
             "llm_provider": os.getenv("LLM_PROVIDER", "groq"),
             "llm_model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
         }).select("id").execute()
         analysis_id = str(analysis.data[0]["id"])
+        claim_status = "awaiting_human_review" if status == "awaiting_review" else "ready_for_review"
         await user_client.table("claims").update({
-            "status": "ready_for_review",
+            "status": claim_status,
         }).eq("id", claim_id).eq("user_id", user_id).execute()
         await user_client.table("claim_audit_events").insert({
             "claim_id": claim_id,
             "user_id": user_id,
-            "event_type": "analysis_completed",
+            "event_type": "analysis_paused_for_review" if status == "awaiting_review" else "analysis_completed",
             "details": {"analysis_run_id": analysis_id},
         }).execute()
+        return analysis_id
     except Exception as exc:
         logger.exception("Could not save analysis results for claim %s", claim_id)
-        raise HTTPException(status_code=503, detail="Analysis completed but its results could not be saved.") from exc
+        raise HTTPException(status_code=503, detail="Analysis results could not be saved.") from exc
 
 async def mark_claim_analysis_failed(*, user_id: str, claim_id: str) -> None:
     """Mark a saved claim when its analysis workflow stops with an error."""

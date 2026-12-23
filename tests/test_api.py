@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 import claim_workflow
 import main
 import routes
+import llm_gateway
+from insurance_requirements import evaluate_evidence_requirements
 from supabase_manager import get_local_identity
 
 
@@ -89,16 +91,17 @@ class ClaimLensApiTests(unittest.TestCase):
         self.assertEqual(response.json()["detections"][0]["damage_type"], "dent")
         self.assertEqual(response.json()["image_width"], 640)
 
-    def test_investigate_route_connects_upload_workflow_and_saves_report(self):
+    def test_investigate_route_pauses_before_report_for_investigator(self):
         saved_files = [{
             "filename": "claim.pdf",
+            "original_filename": "claim.pdf",
             "extension": ".pdf",
             "content": b"%PDF-test",
             "content_type": "application/pdf",
             "storage_path": "test/claim.pdf",
         }]
         graph_result = {
-            "claim_reference": "CL-TEST-001",
+            "incident_description": "The vehicle was damaged in a rear-end collision.",
             "insurance_type": "Motor",
             "evidence_names": ["claim.pdf"],
             "structured_findings": [],
@@ -110,7 +113,8 @@ class ClaimLensApiTests(unittest.TestCase):
             "damage_detections": [],
             "extraction_errors": [],
             "analysis_errors": [],
-            "report_text": "Sample report for human review.",
+            "report_text": "",
+            "__interrupt__": ("waiting_for_investigator",),
         }
         with (
             patch.object(claim_workflow, "create_claim_with_evidence", new_callable=AsyncMock,
@@ -121,15 +125,135 @@ class ClaimLensApiTests(unittest.TestCase):
         ):
             response = self.client.post(
                 "/evidence/investigate",
-                data={"insurance_type": "Motor", "claim_reference": "CL-TEST-001"},
+                data={"insurance_type": "Motor", "incident_description": "The vehicle was damaged in a rear-end collision."},
                 files=[("files", ("claim.pdf", b"%PDF-test", "application/pdf"))],
             )
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["claim_id"], "claim-id")
+        self.assertEqual(response.json()["evidence_files"], ["claim.pdf"])
         self.assertTrue(response.json()["human_review_required"])
+        self.assertTrue(response.json()["review_gate_required"])
+        self.assertEqual(response.json()["claim_status"], "awaiting_human_review")
         create_mock.assert_awaited_once()
         save_mock.assert_awaited_once()
+        self.assertEqual(save_mock.await_args.kwargs["status"], "awaiting_review")
+
+
+    def test_motor_demo_requirements_match_files_and_text(self):
+        from routes import EvidenceTextDocument
+
+        result = evaluate_evidence_requirements(
+            "motor",
+            [
+                {"filename": "car.jpg"},
+                {"filename": "repair_estimate.pdf"},
+            ],
+            [
+                EvidenceTextDocument(
+                    filename="incident.pdf",
+                    page_number=2,
+                    text="Accident report and incident statement",
+                ),
+                EvidenceTextDocument(
+                    filename="repair_estimate.pdf",
+                    page_number=1,
+                    text="Repair estimate total: USD 1200.00",
+                ),
+            ],
+        )
+
+        self.assertTrue(result["configured"])
+        self.assertEqual(result["checklist_kind"], "demo")
+        self.assertIn("Vehicle damage photos", result["submitted"])
+        self.assertIn("Incident or accident report", result["submitted"])
+        self.assertIn("Driver's licence", result["missing"])
+
+    def test_unknown_insurance_type_has_no_claimed_requirements(self):
+        result = evaluate_evidence_requirements("travel", [], [])
+
+        self.assertFalse(result["configured"])
+        self.assertEqual(result["required"], [])
+        self.assertIn("No evidence checklist", result["notice"])
+
+    def test_llm_sanitization_masks_common_pii_and_keeps_currency(self):
+        sanitized = llm_gateway._sanitize_for_llm({
+            "note": "Email arwaa@example.com, phone +1 (212) 555-0100, card 4111 1111 1111 1111",
+            "amount": "USD 1,234.56",
+            "address": "Home address: 12 Example Street",
+        })
+
+        self.assertIn("[redacted email]", sanitized["note"])
+        self.assertIn("[redacted phone number]", sanitized["note"])
+        self.assertIn("[redacted payment card]", sanitized["note"])
+        self.assertEqual(sanitized["amount"], "USD 1,234.56")
+        self.assertEqual(sanitized["address"], "[redacted address]")
+
+
+    def test_graph_gate_requires_no_more_evidence_before_report(self):
+        self.assertEqual(
+            claim_workflow.route_after_human_review(
+                {"review_decision": {"action": "no_more_evidence"}}
+            ),
+            "write_report",
+        )
+        self.assertEqual(
+            claim_workflow.route_after_human_review(
+                {"review_decision": {"action": "requested_more_evidence"}}
+            ),
+            claim_workflow.END,
+        )
+
+    def test_langgraph_pause_resume_and_saved_state_recovery(self):
+        from langgraph.checkpoint.memory import MemorySaver
+        from langgraph.types import Command
+
+        with patch.object(
+            claim_workflow,
+            "write_report_node",
+            return_value={"report_text": "Generated after investigator confirmation."},
+        ):
+            graph = claim_workflow.build_claim_graph(MemorySaver())
+            config = {"configurable": {"thread_id": "test-human-gate"}}
+            initial_state = {
+                "insurance_type": "motor",
+                "evidence": [],
+                "evidence_names": [],
+                "workflow_thread_id": "test-human-gate",
+            }
+            pending = graph.invoke(initial_state, config)
+            self.assertTrue(pending.get("__interrupt__"))
+
+            resumed = graph.invoke(
+                Command(resume={"action": "no_more_evidence"}),
+                config,
+            )
+            self.assertEqual(
+                resumed["report_text"],
+                "Generated after investigator confirmation.",
+            )
+
+            recovered_state = claim_workflow._persisted_workflow_state(pending)
+            recovered_state["review_decision"] = {"action": "no_more_evidence"}
+            recovered_state["resume_report_after_review"] = True
+            recovered_graph = claim_workflow.build_claim_graph(MemorySaver())
+            recovered = recovered_graph.invoke(
+                recovered_state,
+                {"configurable": {"thread_id": "test-recovered-report"}},
+            )
+            self.assertEqual(
+                recovered["report_text"],
+                "Generated after investigator confirmation.",
+            )
+
+    def test_llm_report_rejects_unsupported_facts(self):
+        parsed = llm_gateway.LLMReportOutput(
+            summary="System findings are prepared for investigator review.",
+            findings=["The driver caused the collision."],
+            missing_information=[],
+        )
+        with self.assertRaises(ValueError):
+            llm_gateway.validate_llm_report_output(parsed, {})
 
 
 if __name__ == "__main__":

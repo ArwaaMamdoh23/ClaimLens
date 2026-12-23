@@ -4,13 +4,21 @@ create extension if not exists pgcrypto;
 create table if not exists public.claims (
     id uuid primary key default gen_random_uuid(),
     user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-    claim_reference text,
+    incident_description text,
     insurance_type text not null,
     status text not null default 'processing'
-        check (status in ('processing', 'ready_for_review', 'awaiting_more_evidence', 'analysis_failed', 'reviewed')),
+        check (status in ('processing', 'awaiting_human_review', 'ready_for_review', 'awaiting_more_evidence', 'analysis_failed', 'reviewed')),
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
 );
+
+alter table public.claims add column if not exists incident_description text;
+
+-- Keep existing databases compatible with the investigator report gate.
+alter table public.claims drop constraint if exists claims_status_check;
+alter table public.claims add constraint claims_status_check
+    check (status in ('processing', 'awaiting_human_review', 'ready_for_review',
+                      'awaiting_more_evidence', 'analysis_failed', 'reviewed'));
 
 create table if not exists public.claim_evidence (
     id uuid primary key default gen_random_uuid(),
@@ -28,7 +36,7 @@ create table if not exists public.claim_analysis_runs (
     id uuid primary key default gen_random_uuid(),
     claim_id uuid not null references public.claims(id) on delete cascade,
     user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-    status text not null default 'completed' check (status in ('completed', 'failed')),
+    status text not null default 'completed' check (status in ('awaiting_review', 'completed', 'failed')),
     extracted_findings jsonb not null default '[]'::jsonb,
     validation_findings jsonb not null default '{}'::jsonb,
     damage_findings jsonb not null default '[]'::jsonb,
@@ -37,6 +45,10 @@ create table if not exists public.claim_analysis_runs (
     llm_model text,
     created_at timestamptz not null default now()
 );
+
+alter table public.claim_analysis_runs drop constraint if exists claim_analysis_runs_status_check;
+alter table public.claim_analysis_runs add constraint claim_analysis_runs_status_check
+    check (status in ('awaiting_review', 'completed', 'failed'));
 
 create table if not exists public.claim_review_actions (
     id uuid primary key default gen_random_uuid(),

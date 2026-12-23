@@ -1,0 +1,17 @@
+{
+  "_notice": "Starter checklist for motor claims. Confirm the required items with the insurer.",
+  "insurance_types": {
+    "motor": {
+      "label": "Motor / car insurance",
+      "aliases": ["motor", "motor insurance", "car", "car insurance", "vehicle", "vehicle insurance", "automobile"],
+      "checklist_kind": "demo",
+      "items": [
+        {"label": "Vehicle damage photos", "match": {"kind": "image"}},
+        {"label": "Incident or accident report", "match": {"keywords": ["incident report", "accident report", "police report", "incident statement"]}},
+        {"label": "Repair estimate or invoice", "match": {"keywords": ["repair estimate", "repair invoice", "workshop estimate", "quotation", "invoice total"]}},
+        {"label": "Vehicle registration document", "match": {"keywords": ["vehicle registration", "registration certificate", "vehicle licence", "vehicle license"]}},
+        {"label": "Driver's licence", "match": {"keywords": ["driving licence", "driving license", "driver licence", "driver license"]}}
+      ]
+    }
+  }
+}

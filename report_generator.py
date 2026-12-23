@@ -22,18 +22,19 @@ class ReportDamageDetection(BaseModel):
 
 
 class ReportRequest(BaseModel):
-    claim_reference: str | None = Field(default=None, max_length=100)
+    incident_description: str | None = Field(default=None, max_length=2000)
     insurance_type: str | None = Field(default=None, max_length=80)
     evidence_files: list[str] = Field(default_factory=list, max_length=50)
     date_conflicts: list[ReportDateConflict] = Field(default_factory=list, max_length=50)
     field_conflicts: list[ReportFieldConflict] = Field(default_factory=list, max_length=50)
     missing_evidence: list[str] = Field(default_factory=list, max_length=50)
+    requirements_configured: bool = False
     damage_analysis_completed: bool = False
     damage_detections: list[ReportDamageDetection] = Field(default_factory=list, max_length=200)
 
 
 class InvestigationReport(BaseModel):
-    claim_reference: str | None
+    incident_description: str | None
     insurance_type: str | None
     report_text: str
     human_review_required: bool = True
@@ -42,8 +43,8 @@ class InvestigationReport(BaseModel):
 def generate_investigation_report(request: ReportRequest) -> InvestigationReport:
     """Summarize supplied findings without deciding whether a claim is valid."""
     lines = ["ClaimLens Investigation Report"]
-    if request.claim_reference:
-        lines.append(f"Claim reference: {request.claim_reference}")
+    if request.incident_description:
+        lines.append(f"Submitter description (unverified): {request.incident_description}")
     if request.insurance_type:
         lines.append(f"Insurance type: {request.insurance_type}")
 
@@ -70,8 +71,10 @@ def generate_investigation_report(request: ReportRequest) -> InvestigationReport
 
     if request.missing_evidence:
         lines.append(f"- Missing evidence listed: {', '.join(request.missing_evidence)}.")
+    elif request.requirements_configured:
+        lines.append("- No missing evidence was found by the supplied checklist.")
     else:
-        lines.append("- No missing evidence was provided to the report step.")
+        lines.append("- Evidence completeness was not checked because no checklist was configured.")
 
     if not request.damage_analysis_completed:
         lines.append("- Image damage analysis was not completed.")
@@ -90,7 +93,7 @@ def generate_investigation_report(request: ReportRequest) -> InvestigationReport
         "These are system findings for review. They do not approve or reject the claim.",
     ])
     return InvestigationReport(
-        claim_reference=request.claim_reference,
+        incident_description=request.incident_description,
         insurance_type=request.insurance_type,
         report_text="\n".join(lines),
     )

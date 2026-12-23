@@ -1,0 +1,1477 @@
+[
+  {
+    "case_id": "synthetic-01",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-01_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10001\nIncident date: 2026-01-01\nRepair estimate: USD 1201.00"
+      },
+      {
+        "filename": "synthetic-01_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10001\nRepair estimate: USD 1201.00\nIncident date: 2026-01-01"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10001",
+        "filename": "synthetic-01_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-01",
+        "filename": "synthetic-01_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10001",
+        "filename": "synthetic-01_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1201.00",
+        "filename": "synthetic-01_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1201.00",
+        "filename": "synthetic-01_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-01",
+        "filename": "synthetic-01_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-02",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-02_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10002\nIncident date: 2026-01-02\nRepair estimate: USD 1202.00"
+      },
+      {
+        "filename": "synthetic-02_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10002\nRepair estimate: USD 1202.00\nIncident date: 2026-01-03"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10002",
+        "filename": "synthetic-02_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-02",
+        "filename": "synthetic-02_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10002",
+        "filename": "synthetic-02_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1202.00",
+        "filename": "synthetic-02_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1202.00",
+        "filename": "synthetic-02_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-03",
+        "filename": "synthetic-02_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-03",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-03_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10003\nIncident date: 2026-01-03\nRepair estimate: USD 1203.00"
+      },
+      {
+        "filename": "synthetic-03_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM20003\nRepair estimate: USD 1203.00\nIncident date: 2026-01-03"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10003",
+        "filename": "synthetic-03_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-03",
+        "filename": "synthetic-03_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM20003",
+        "filename": "synthetic-03_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1203.00",
+        "filename": "synthetic-03_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1203.00",
+        "filename": "synthetic-03_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-03",
+        "filename": "synthetic-03_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": true,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-04",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-04_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10004\nIncident date: 2026-01-04\nRepair estimate: USD 1204.00"
+      },
+      {
+        "filename": "synthetic-04_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10004\nRepair estimate: USD 1304.00\nIncident date: 2026-01-05"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10004",
+        "filename": "synthetic-04_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-04",
+        "filename": "synthetic-04_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10004",
+        "filename": "synthetic-04_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1304.00",
+        "filename": "synthetic-04_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1204.00",
+        "filename": "synthetic-04_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-05",
+        "filename": "synthetic-04_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": false,
+      "repair_estimate": true
+    }
+  },
+  {
+    "case_id": "synthetic-05",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-05_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10005\nIncident date: 2026-01-05\nRepair estimate: USD 1205.00"
+      },
+      {
+        "filename": "synthetic-05_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10005\nRepair estimate: USD 1205.00\nIncident date: 2026-01-05"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10005",
+        "filename": "synthetic-05_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-05",
+        "filename": "synthetic-05_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10005",
+        "filename": "synthetic-05_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1205.00",
+        "filename": "synthetic-05_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1205.00",
+        "filename": "synthetic-05_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-05",
+        "filename": "synthetic-05_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-06",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-06_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10006\nIncident date: 2026-01-06\nRepair estimate: USD 1206.00"
+      },
+      {
+        "filename": "synthetic-06_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM20006\nRepair estimate: USD 1206.00\nIncident date: 2026-01-07"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10006",
+        "filename": "synthetic-06_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-06",
+        "filename": "synthetic-06_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM20006",
+        "filename": "synthetic-06_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1206.00",
+        "filename": "synthetic-06_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1206.00",
+        "filename": "synthetic-06_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-07",
+        "filename": "synthetic-06_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": true,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-07",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-07_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10007\nIncident date: 2026-01-07\nRepair estimate: USD 1207.00"
+      },
+      {
+        "filename": "synthetic-07_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10007\nRepair estimate: USD 1207.00\nIncident date: 2026-01-07"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10007",
+        "filename": "synthetic-07_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-07",
+        "filename": "synthetic-07_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10007",
+        "filename": "synthetic-07_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1207.00",
+        "filename": "synthetic-07_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1207.00",
+        "filename": "synthetic-07_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-07",
+        "filename": "synthetic-07_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-08",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-08_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10008\nIncident date: 2026-01-08\nRepair estimate: USD 1208.00"
+      },
+      {
+        "filename": "synthetic-08_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10008\nRepair estimate: USD 1308.00\nIncident date: 2026-01-09"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10008",
+        "filename": "synthetic-08_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-08",
+        "filename": "synthetic-08_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10008",
+        "filename": "synthetic-08_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1308.00",
+        "filename": "synthetic-08_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1208.00",
+        "filename": "synthetic-08_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-09",
+        "filename": "synthetic-08_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": false,
+      "repair_estimate": true
+    }
+  },
+  {
+    "case_id": "synthetic-09",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-09_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10009\nIncident date: 2026-01-09\nRepair estimate: USD 1209.00"
+      },
+      {
+        "filename": "synthetic-09_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM20009\nRepair estimate: USD 1209.00\nIncident date: 2026-01-09"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10009",
+        "filename": "synthetic-09_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-09",
+        "filename": "synthetic-09_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM20009",
+        "filename": "synthetic-09_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1209.00",
+        "filename": "synthetic-09_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1209.00",
+        "filename": "synthetic-09_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-09",
+        "filename": "synthetic-09_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": true,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-10",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-10_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10010\nIncident date: 2026-01-10\nRepair estimate: USD 1210.00"
+      },
+      {
+        "filename": "synthetic-10_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10010\nRepair estimate: USD 1210.00\nIncident date: 2026-01-11"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10010",
+        "filename": "synthetic-10_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-10",
+        "filename": "synthetic-10_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10010",
+        "filename": "synthetic-10_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1210.00",
+        "filename": "synthetic-10_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1210.00",
+        "filename": "synthetic-10_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-11",
+        "filename": "synthetic-10_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-11",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-11_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10011\nIncident date: 2026-01-11\nRepair estimate: USD 1211.00"
+      },
+      {
+        "filename": "synthetic-11_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10011\nRepair estimate: USD 1211.00\nIncident date: 2026-01-11"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10011",
+        "filename": "synthetic-11_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-11",
+        "filename": "synthetic-11_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10011",
+        "filename": "synthetic-11_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1211.00",
+        "filename": "synthetic-11_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1211.00",
+        "filename": "synthetic-11_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-11",
+        "filename": "synthetic-11_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-12",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-12_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10012\nIncident date: 2026-01-12\nRepair estimate: USD 1212.00"
+      },
+      {
+        "filename": "synthetic-12_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM20012\nRepair estimate: USD 1312.00\nIncident date: 2026-01-13"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10012",
+        "filename": "synthetic-12_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-12",
+        "filename": "synthetic-12_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM20012",
+        "filename": "synthetic-12_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1312.00",
+        "filename": "synthetic-12_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1212.00",
+        "filename": "synthetic-12_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-13",
+        "filename": "synthetic-12_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": true,
+      "repair_estimate": true
+    }
+  },
+  {
+    "case_id": "synthetic-13",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-13_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10013\nIncident date: 2026-01-13\nRepair estimate: USD 1213.00"
+      },
+      {
+        "filename": "synthetic-13_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10013\nRepair estimate: USD 1213.00\nIncident date: 2026-01-13"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10013",
+        "filename": "synthetic-13_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-13",
+        "filename": "synthetic-13_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10013",
+        "filename": "synthetic-13_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1213.00",
+        "filename": "synthetic-13_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1213.00",
+        "filename": "synthetic-13_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-13",
+        "filename": "synthetic-13_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-14",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-14_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10014\nIncident date: 2026-01-14\nRepair estimate: USD 1214.00"
+      },
+      {
+        "filename": "synthetic-14_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10014\nRepair estimate: USD 1214.00\nIncident date: 2026-01-15"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10014",
+        "filename": "synthetic-14_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-14",
+        "filename": "synthetic-14_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10014",
+        "filename": "synthetic-14_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1214.00",
+        "filename": "synthetic-14_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1214.00",
+        "filename": "synthetic-14_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-15",
+        "filename": "synthetic-14_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-15",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-15_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10015\nIncident date: 2026-01-15\nRepair estimate: USD 1215.00"
+      },
+      {
+        "filename": "synthetic-15_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM20015\nRepair estimate: USD 1215.00\nIncident date: 2026-01-15"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10015",
+        "filename": "synthetic-15_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-15",
+        "filename": "synthetic-15_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM20015",
+        "filename": "synthetic-15_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1215.00",
+        "filename": "synthetic-15_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1215.00",
+        "filename": "synthetic-15_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-15",
+        "filename": "synthetic-15_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": true,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-16",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-16_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10016\nIncident date: 2026-01-16\nRepair estimate: USD 1216.00"
+      },
+      {
+        "filename": "synthetic-16_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10016\nRepair estimate: USD 1316.00\nIncident date: 2026-01-17"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10016",
+        "filename": "synthetic-16_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-16",
+        "filename": "synthetic-16_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10016",
+        "filename": "synthetic-16_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1316.00",
+        "filename": "synthetic-16_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1216.00",
+        "filename": "synthetic-16_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-17",
+        "filename": "synthetic-16_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": false,
+      "repair_estimate": true
+    }
+  },
+  {
+    "case_id": "synthetic-17",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-17_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10017\nIncident date: 2026-01-17\nRepair estimate: USD 1217.00"
+      },
+      {
+        "filename": "synthetic-17_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10017\nRepair estimate: USD 1217.00\nIncident date: 2026-01-17"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10017",
+        "filename": "synthetic-17_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-17",
+        "filename": "synthetic-17_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10017",
+        "filename": "synthetic-17_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1217.00",
+        "filename": "synthetic-17_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1217.00",
+        "filename": "synthetic-17_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-17",
+        "filename": "synthetic-17_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-18",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-18_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10018\nIncident date: 2026-01-18\nRepair estimate: USD 1218.00"
+      },
+      {
+        "filename": "synthetic-18_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM20018\nRepair estimate: USD 1218.00\nIncident date: 2026-01-19"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10018",
+        "filename": "synthetic-18_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-18",
+        "filename": "synthetic-18_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM20018",
+        "filename": "synthetic-18_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1218.00",
+        "filename": "synthetic-18_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1218.00",
+        "filename": "synthetic-18_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-19",
+        "filename": "synthetic-18_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": true,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-19",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-19_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10019\nIncident date: 2026-01-19\nRepair estimate: USD 1219.00"
+      },
+      {
+        "filename": "synthetic-19_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10019\nRepair estimate: USD 1219.00\nIncident date: 2026-01-19"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10019",
+        "filename": "synthetic-19_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-19",
+        "filename": "synthetic-19_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10019",
+        "filename": "synthetic-19_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1219.00",
+        "filename": "synthetic-19_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1219.00",
+        "filename": "synthetic-19_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-19",
+        "filename": "synthetic-19_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-20",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-20_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10020\nIncident date: 2026-01-20\nRepair estimate: USD 1220.00"
+      },
+      {
+        "filename": "synthetic-20_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10020\nRepair estimate: USD 1320.00\nIncident date: 2026-01-21"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10020",
+        "filename": "synthetic-20_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-20",
+        "filename": "synthetic-20_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10020",
+        "filename": "synthetic-20_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1320.00",
+        "filename": "synthetic-20_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1220.00",
+        "filename": "synthetic-20_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-21",
+        "filename": "synthetic-20_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": false,
+      "repair_estimate": true
+    }
+  },
+  {
+    "case_id": "synthetic-21",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-21_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10021\nIncident date: 2026-01-21\nRepair estimate: USD 1221.00"
+      },
+      {
+        "filename": "synthetic-21_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM20021\nRepair estimate: USD 1221.00\nIncident date: 2026-01-21"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10021",
+        "filename": "synthetic-21_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-21",
+        "filename": "synthetic-21_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM20021",
+        "filename": "synthetic-21_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1221.00",
+        "filename": "synthetic-21_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1221.00",
+        "filename": "synthetic-21_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-21",
+        "filename": "synthetic-21_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": true,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-22",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-22_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10022\nIncident date: 2026-01-22\nRepair estimate: USD 1222.00"
+      },
+      {
+        "filename": "synthetic-22_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10022\nRepair estimate: USD 1222.00\nIncident date: 2026-01-23"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10022",
+        "filename": "synthetic-22_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-22",
+        "filename": "synthetic-22_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10022",
+        "filename": "synthetic-22_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1222.00",
+        "filename": "synthetic-22_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1222.00",
+        "filename": "synthetic-22_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-23",
+        "filename": "synthetic-22_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-23",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-23_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10023\nIncident date: 2026-01-23\nRepair estimate: USD 1223.00"
+      },
+      {
+        "filename": "synthetic-23_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10023\nRepair estimate: USD 1223.00\nIncident date: 2026-01-23"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10023",
+        "filename": "synthetic-23_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-23",
+        "filename": "synthetic-23_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10023",
+        "filename": "synthetic-23_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1223.00",
+        "filename": "synthetic-23_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1223.00",
+        "filename": "synthetic-23_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-23",
+        "filename": "synthetic-23_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  },
+  {
+    "case_id": "synthetic-24",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-24_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10024\nIncident date: 2026-01-24\nRepair estimate: USD 1224.00"
+      },
+      {
+        "filename": "synthetic-24_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM20024\nRepair estimate: USD 1324.00\nIncident date: 2026-01-25"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10024",
+        "filename": "synthetic-24_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-24",
+        "filename": "synthetic-24_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM20024",
+        "filename": "synthetic-24_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1324.00",
+        "filename": "synthetic-24_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1224.00",
+        "filename": "synthetic-24_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-25",
+        "filename": "synthetic-24_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": true,
+      "claim_number": true,
+      "repair_estimate": true
+    }
+  },
+  {
+    "case_id": "synthetic-25",
+    "synthetic": true,
+    "documents": [
+      {
+        "filename": "synthetic-25_incident.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10025\nIncident date: 2026-01-25\nRepair estimate: USD 1225.00"
+      },
+      {
+        "filename": "synthetic-25_estimate.pdf",
+        "page_number": 1,
+        "text": "Claim number: CLM10025\nRepair estimate: USD 1225.00\nIncident date: 2026-01-25"
+      }
+    ],
+    "expected_extracted_fields": [
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10025",
+        "filename": "synthetic-25_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-25",
+        "filename": "synthetic-25_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "claim_number",
+        "normalized_value": "CLM10025",
+        "filename": "synthetic-25_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1225.00",
+        "filename": "synthetic-25_estimate.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "repair_estimate",
+        "normalized_value": "1225.00",
+        "filename": "synthetic-25_incident.pdf",
+        "page_number": 1
+      },
+      {
+        "field_type": "incident_date",
+        "normalized_value": "2026-01-25",
+        "filename": "synthetic-25_estimate.pdf",
+        "page_number": 1
+      }
+    ],
+    "expected_conflicts": {
+      "incident_date": false,
+      "claim_number": false,
+      "repair_estimate": false
+    }
+  }
+]
