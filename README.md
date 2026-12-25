@@ -37,7 +37,7 @@ Completeness checks depend on the requirements configured in `insurance_requirem
 - PyPDF, PyMuPDF, and PaddleOCR
 - Ultralytics YOLO11n
 ## Project files
-
+```text
 
 ClaimLens/
 ├── main.py
