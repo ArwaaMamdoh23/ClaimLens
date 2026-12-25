@@ -1,11 +1,14 @@
+import asyncio
 import logging
 import os
+from pathlib import Path
+from uuid import UUID
 
 from dotenv import load_dotenv
 from fastapi import HTTPException
 from supabase import AsyncClient, create_async_client
 
-load_dotenv()
+load_dotenv(Path(__file__).with_name(".env"))
 logger = logging.getLogger(__name__)
 _client: AsyncClient | None = None
 _local_user_id: str | None = None
@@ -45,12 +48,33 @@ async def get_local_identity() -> tuple[str, str]:
     if _local_user_id is not None:
         return "", _local_user_id
 
+    configured_user_id = os.getenv("CLAIMLENS_LOCAL_USER_ID", "").strip()
+    if configured_user_id:
+        try:
+            _local_user_id = str(UUID(configured_user_id))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="CLAIMLENS_LOCAL_USER_ID must be the UUID of an existing Supabase Auth user.",
+            ) from exc
+        return "", _local_user_id
+
     client = await get_supabase_client()
-    try:
-        users = await client.auth.admin.list_users(page=1, per_page=1)
-    except Exception as exc:
-        logger.exception("Could not find the local ClaimLens owner")
-        raise HTTPException(status_code=503, detail="Could not initialize the local project owner.") from exc
+    for attempt in range(2):
+        try:
+            users = await client.auth.admin.list_users(page=1, per_page=1)
+            break
+        except Exception as exc:
+            is_retryable_auth_error = exc.__class__.__name__ == "AuthRetryableError"
+            if attempt == 0 and is_retryable_auth_error:
+                logger.warning("Temporary Supabase Auth error while finding the local owner; retrying once.")
+                await asyncio.sleep(0.4)
+                continue
+            logger.exception("Could not find the local ClaimLens owner")
+            raise HTTPException(
+                status_code=503,
+                detail="Could not initialize the local project owner. Check Supabase connectivity and retry.",
+            ) from exc
     if not users:
         raise HTTPException(status_code=503, detail="Create one Supabase Auth user before using local mode.")
 

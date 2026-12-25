@@ -10,6 +10,7 @@ from fastapi.responses import Response
 from fastapi.concurrency import run_in_threadpool
 from langgraph.graph import END, START, StateGraph
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.types import Command, interrupt
 from llm_gateway import generate_report_text
 from pydantic import BaseModel, Field
@@ -38,7 +39,7 @@ from routes import (
     ocr_image,
 )
 from insurance_requirements import evaluate_evidence_requirements
-from report_pdf import build_investigation_pdf
+from report_pdf import build_investigation_pdf, build_investigator_review_pdf
 
 logger = logging.getLogger(__name__)
 workflow_router = APIRouter(prefix="/evidence", tags=["Claim investigation"])
@@ -55,6 +56,8 @@ class InvestigatorReviewRequest(BaseModel):
     ]
     finding_reference: str | None = Field(default=None, max_length=200)
     note: str | None = Field(default=None, max_length=2000)
+    investigator_opinion: str | None = Field(default=None, max_length=4000)
+    final_decision: Literal["approved", "rejected"] | None = None
     requested_evidence: list[str] = Field(default_factory=list, max_length=30)
     amended_value: Any | None = None
 
@@ -129,8 +132,6 @@ def compare_claim_details_node(state: ClaimAnalysisState) -> dict[str, Any]:
         item.date_type == "incident_date" and item.normalized_date for item in date_findings
     ):
         missing_information.append("No unambiguous labeled incident date was extracted from the submitted evidence.")
-    if not any(item.field_type == "claim_number" for item in structured_findings):
-        missing_information.append("No labeled claim number was extracted from the submitted evidence.")
     return {
         "date_findings": [item.model_dump() for item in date_findings],
         "date_conflicts": [item.model_dump() for item in date_conflicts],
@@ -247,7 +248,7 @@ def write_report_node(state: ClaimAnalysisState) -> dict[str, str]:
         "missing_information": state.get("missing_information", []),
         "damage_analysis_completed": state.get("damage_analysis_completed", False),
         "damage_detections": state.get("damage_detections", []),
-        "processing_error_count": len(state.get("extraction_errors", [])) + len(state.get("analysis_errors", [])),
+        "processing_error_count": len(state.get("extraction_errors") or []) + len(state.get("analysis_errors") or []),
     }
     return {"report_text": generate_report_text(findings)}
 
@@ -327,7 +328,12 @@ def build_claim_graph(checkpointer=None):
         {"write_report": "write_report", END: END},
     )
     builder.add_edge("write_report", END)
-    return builder.compile(checkpointer=checkpointer or MemorySaver())
+    if checkpointer is None:
+        serializer = JsonPlusSerializer(
+            allowed_msgpack_modules=[EvidenceTextDocument],
+        )
+        checkpointer = MemorySaver(serde=serializer)
+    return builder.compile(checkpointer=checkpointer)
 
 
 claim_graph = build_claim_graph()
@@ -407,7 +413,7 @@ async def investigate_claim(
             "missing_evidence": result.get("missing_evidence", []),
             "requirements_check": result.get("requirements_check", {}),
             "missing_information": result.get("missing_information", []),
-            "processing_errors": result.get("extraction_errors", []) + result.get("analysis_errors", []),
+            "processing_errors": (result.get("extraction_errors") or []) + (result.get("analysis_errors") or []),
             "required_evidence": result.get("required_evidence", required_evidence),
             "submitted_evidence": result.get("submitted_evidence", submitted_evidence or [item["filename"] for item in evidence]),
             "workflow_state": persisted_state if result.get("__interrupt__") else {},
@@ -443,7 +449,7 @@ async def investigate_claim(
         "required_evidence": result.get("required_evidence", required_evidence),
         "damage_analysis_completed": result.get("damage_analysis_completed", False),
         "damage_detections": result.get("damage_detections", []),
-        "processing_errors": result.get("extraction_errors", []) + result.get("analysis_errors", []),
+        "processing_errors": (result.get("extraction_errors") or []) + (result.get("analysis_errors") or []),
         "report": result.get("report_text", ""),
         "human_review_required": True,
         "review_gate_required": bool(result.get("__interrupt__")),
@@ -582,7 +588,7 @@ async def add_evidence_and_reanalyze(
                 "missing_evidence": result.get("missing_evidence", []),
                 "requirements_check": result.get("requirements_check", {}),
                 "missing_information": result.get("missing_information", []),
-                "processing_errors": result.get("extraction_errors", []) + result.get("analysis_errors", []),
+                "processing_errors": (result.get("extraction_errors") or []) + (result.get("analysis_errors") or []),
                 "required_evidence": result.get("required_evidence", required_evidence),
                 "submitted_evidence": result.get("submitted_evidence", submitted_evidence),
                 "workflow_state": persisted_state if result.get("__interrupt__") else {},
@@ -620,7 +626,7 @@ async def add_evidence_and_reanalyze(
         "required_evidence": result.get("required_evidence", required_evidence),
         "damage_analysis_completed": result.get("damage_analysis_completed", False),
         "damage_detections": result.get("damage_detections", []),
-        "processing_errors": result.get("extraction_errors", []) + result.get("analysis_errors", []),
+        "processing_errors": (result.get("extraction_errors") or []) + (result.get("analysis_errors") or []),
         "report": result.get("report_text", ""),
         "human_review_required": True,
         "review_gate_required": bool(result.get("__interrupt__")),
@@ -726,7 +732,6 @@ async def download_investigation_pdf(
             saved["claim"],
             saved.get("evidence", []),
             saved["analysis"],
-            saved.get("review_actions", []),
         )
     except Exception as exc:
         logger.exception("Could not build investigation PDF for claim %s", claim_id)
@@ -737,6 +742,39 @@ async def download_investigation_pdf(
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="ClaimLens_{report_reference}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@workflow_router.get("/claims/{claim_id}/review.pdf")
+async def download_investigator_review_pdf(
+    claim_id: str,
+    identity: tuple[str, str] = Depends(get_local_identity),
+) -> Response:
+    """Download the investigator's separate review record, linked to the findings report."""
+    saved = await get_saved_claim(claim_id, identity)
+    review_actions = saved.get("review_actions", [])
+    substantive_actions = [
+        action for action in review_actions
+        if action.get("action") not in {"no_more_evidence"}
+    ]
+    if not substantive_actions:
+        raise HTTPException(status_code=409, detail="Save an investigator review action before downloading this record.")
+    try:
+        pdf_bytes, review_reference = build_investigator_review_pdf(
+            saved["claim"],
+            substantive_actions,
+        )
+    except Exception as exc:
+        logger.exception("Could not build investigator review PDF for claim %s", claim_id)
+        raise HTTPException(status_code=500, detail="Could not generate the investigator review record.") from exc
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="ClaimLens_{review_reference}.pdf"',
             "Cache-Control": "no-store",
         },
     )
@@ -757,6 +795,8 @@ async def record_review_action(
         raise HTTPException(status_code=422, detail="Provide the finding being reviewed.")
     if request.action == "amended" and request.amended_value is None:
         raise HTTPException(status_code=422, detail="Provide the corrected finding value.")
+    if request.final_decision and request.action != "completed":
+        raise HTTPException(status_code=422, detail="Choose the Completed action to record a final decision.")
 
     client = await get_supabase_client()
     user_client = client
@@ -830,7 +870,7 @@ async def record_review_action(
                     "missing_information": validation.get("missing_information", []),
                     "required_evidence": validation.get("required_evidence", []),
                     "submitted_evidence": validation.get("submitted_evidence", []),
-                    "extraction_errors": validation.get("processing_errors", []),
+                    "extraction_errors": validation.get("processing_errors") or [],
                     "analysis_errors": [],
                     "damage_analysis_completed": damage.get("analysis_completed", False),
                     "damage_detections": damage.get("detections", []),
@@ -871,8 +911,8 @@ async def record_review_action(
                         "missing_evidence": result.get("missing_evidence", []),
                         "requirements_check": result.get("requirements_check", {}),
                         "missing_information": result.get("missing_information", []),
-                        "processing_errors": result.get("extraction_errors", [])
-                        + result.get("analysis_errors", []),
+                        "processing_errors": (result.get("extraction_errors") or [])
+                        + (result.get("analysis_errors") or []),
                         "required_evidence": result.get("required_evidence", []),
                         "submitted_evidence": result.get("submitted_evidence", []),
                     },
@@ -891,8 +931,17 @@ async def record_review_action(
                 report = result.get("report_text", "")
 
         amended_value = request.amended_value
+        review_metadata = {}
+        if request.investigator_opinion:
+            review_metadata["investigator_opinion"] = request.investigator_opinion
+        if request.final_decision:
+            review_metadata["final_decision"] = request.final_decision
         if request.action == "requested_more_evidence":
             amended_value = {"requested_evidence": request.requested_evidence}
+        if review_metadata:
+            if not isinstance(amended_value, dict):
+                amended_value = {"corrected_value": amended_value} if amended_value is not None else {}
+            amended_value.update(review_metadata)
         action_row = await user_client.table("claim_review_actions").insert({
             "claim_id": claim_id,
             "user_id": user_id,

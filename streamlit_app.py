@@ -76,6 +76,128 @@ def render_evidence_sufficiency_gate(api_url: str, claim_id: str, key: str, stat
         st.error("Could not connect to the API. Check that FastAPI is running.")
 
 
+def render_investigator_review_form(api_url: str, claim_id: str, key: str) -> None:
+    """Collect the investigator's opinion after the findings report is available."""
+    st.subheader("Investigator review")
+    st.caption("Read the findings report above, then record your assessment and any decision.")
+    action_labels = {
+        "confirmed": "Confirm a finding",
+        "dismissed": "Dismiss a finding",
+        "amended": "Amend a finding",
+        "requested_more_evidence": "Request more evidence",
+        "no_more_evidence": "No more evidence available",
+        "completed": "Complete review",
+    }
+    review_action = st.selectbox(
+        "Action",
+        list(action_labels),
+        format_func=lambda value: action_labels[value],
+        key=f"review_action_choice_{key}",
+    )
+    with st.form(f"review_action_{key}"):
+        finding_reference = st.text_input("Finding to review (if applicable)")
+        investigator_opinion = st.text_area(
+            "Investigator opinion",
+            help="Record your assessment after reading the findings report.",
+            max_chars=4000,
+        )
+        review_note = st.text_area("Comment about this action (optional)", max_chars=2000)
+        final_decision_label = "No decision yet"
+        if review_action == "completed":
+            final_decision_label = st.selectbox(
+                "Final insurance decision (optional)",
+                ["No decision yet", "Approved", "Rejected"],
+            )
+        if review_action == "amended":
+            amendment = st.text_input("Corrected value")
+        else:
+            amendment = ""
+        if review_action == "requested_more_evidence":
+            requested_evidence_text = st.text_area(
+                "Additional evidence requested (one item per line)",
+                help="Enter each document you want the submitter to send. Only request items that are required for this claim.",
+            )
+        else:
+            requested_evidence_text = ""
+        save_review = st.form_submit_button("Save investigator review")
+
+    if not save_review:
+        return
+    requested_evidence = [
+        item.strip() for item in requested_evidence_text.splitlines() if item.strip()
+    ]
+    if review_action == "requested_more_evidence" and not requested_evidence:
+        st.error("Enter at least one document to request, one item per line.")
+        return
+    if review_action in {"confirmed", "dismissed", "amended"} and not finding_reference.strip():
+        st.error("Enter the finding you are reviewing.")
+        return
+    if review_action == "amended" and not amendment.strip():
+        st.error("Enter the corrected value for this finding.")
+        return
+    payload = {
+        "action": review_action,
+        "finding_reference": finding_reference.strip() or None,
+        "note": review_note.strip() or None,
+        "investigator_opinion": investigator_opinion.strip() or None,
+        "final_decision": (
+            final_decision_label.lower()
+            if final_decision_label in {"Approved", "Rejected"}
+            else None
+        ),
+        "requested_evidence": requested_evidence,
+        "amended_value": {"corrected_value": amendment.strip()} if amendment.strip() else None,
+    }
+    try:
+        response = httpx.post(
+            f"{api_url}/evidence/claims/{claim_id}/review-actions",
+            json=payload,
+            timeout=30,
+        )
+        if not response.is_success:
+            st.error(response_error_message(response, "Could not save the investigator review."))
+            return
+
+        refreshed = httpx.get(f"{api_url}/evidence/claims/{claim_id}", timeout=30)
+        if refreshed.is_success:
+            saved = refreshed.json()
+            st.session_state.opened_claim = saved
+            result = st.session_state.get("investigation_result") or {}
+            if result.get("claim_id") == claim_id:
+                result["review_actions"] = saved.get("review_actions", [])
+                result["claim_status"] = saved.get("claim", {}).get("status")
+                st.session_state.investigation_result = result
+        claims_response = httpx.get(f"{api_url}/evidence/claims", timeout=30)
+        if claims_response.is_success:
+            st.session_state.saved_claims = claims_response.json().get("claims", [])
+        st.rerun()
+    except httpx.HTTPError:
+        st.error("Could not connect to FastAPI. Check that FastAPI is running.")
+
+
+def render_review_record_download(api_url: str, claim_id: str, review_actions: list[dict]) -> None:
+    """Show the separate review PDF after an investigator action has been saved."""
+    if not any(action.get("action") != "no_more_evidence" for action in review_actions):
+        return
+    try:
+        response = httpx.get(
+            f"{api_url}/evidence/claims/{claim_id}/review.pdf",
+            timeout=60,
+        )
+        if response.is_success:
+            st.download_button(
+                "Download investigator review record (PDF)",
+                data=response.content,
+                file_name=f"ClaimLens_Review_{claim_id[:8]}.pdf",
+                mime="application/pdf",
+                key=f"review_download_{claim_id}",
+            )
+        else:
+            st.error(response_error_message(response, "Could not create the review record."))
+    except httpx.HTTPError:
+        st.error("Could not connect to FastAPI to create the review record.")
+
+
 st.set_page_config(page_title="ClaimLens", page_icon="🔎", layout="wide")
 st.title("ClaimLens")
 st.caption("Evidence analysis for investigator review")
@@ -177,65 +299,16 @@ if result:
                 st.error(response_error_message(pdf_response, "Could not create the PDF report."))
         except httpx.HTTPError:
             st.error("Could not connect to FastAPI to create the PDF report.")
+        render_review_record_download(
+            api_url,
+            result["claim_id"],
+            result.get("review_actions", []),
+        )
+        render_investigator_review_form(api_url, result["claim_id"], "new_claim")
     elif result.get("review_gate_required"):
         st.info("Review the findings below. The report will appear after this review.")
     else:
         st.info("No report was generated.")
-
-    with st.expander("Analysis details", expanded=False):
-        if result.get("incident_description"):
-            st.markdown("**Incident description**")
-            st.write(result["incident_description"])
-
-        if result.get("evidence_files"):
-            st.markdown("**Files reviewed**")
-            for filename in result["evidence_files"]:
-                st.write(f"- {filename}")
-
-        if result.get("processing_errors"):
-            st.markdown("**Files that could not be fully analyzed**")
-            for message in result["processing_errors"]:
-                st.write(f"- {message}")
-
-        missing_information = result.get("missing_information", [])
-        if missing_information:
-            st.markdown("**Information not found**")
-            for item in missing_information:
-                st.write(f"- {item}")
-
-        requirements_check = result.get("requirements_check") or {}
-        if requirements_check.get("configured"):
-            if requirements_check.get("checklist_kind") == "demo":
-                st.caption("Starter checklist for motor claims. Confirm the required items with the insurer.")
-            st.markdown("**Evidence checklist**")
-            for item in requirements_check.get("items", []):
-                state = "Possible match found" if item.get("present") else "No match found"
-                sources = ", ".join(dict.fromkeys(
-                    source["filename"] + (
-                        f", page {source['page_number']}" if source.get("page_number") else ""
-                    )
-                    for source in item.get("sources", [])
-                ))
-                st.write(f"- {item['label']}: {state}" + (f" ({sources})" if sources else ""))
-        else:
-            st.write(requirements_check.get(
-                "notice",
-                "No evidence checklist is set up for this insurance type.",
-            ))
-
-        if result.get("damage_analysis_completed"):
-            st.markdown("**Possible vehicle damage**")
-            detections = result.get("damage_detections", [])
-            if detections:
-                for item in detections:
-                    st.write(
-                        f"- Possible {item['damage_type']} in {item.get('source_file', 'uploaded image')} "
-                        f"({item['confidence']:.0%} model confidence)"
-                    )
-            else:
-                st.write("The image model found no possible damage.")
-        else:
-            st.write("Vehicle image analysis was not completed.")
 
 with st.expander("Saved claims", expanded=False):
     st.caption("Reopen a saved claim and review its findings.")
@@ -256,10 +329,10 @@ with st.expander("Saved claims", expanded=False):
     saved_claims = st.session_state.get("saved_claims", [])
     if saved_claims:
         claim_labels = {
-            f"{' '.join((claim.get('incident_description') or '').split())[:60] or claim['id']} · {claim['insurance_type']} · {claim['status']} · {claim['created_at']}": claim["id"]
+            f"{' '.join((claim.get('incident_description') or '').split())[:48] or claim['id'][:8]} · {claim['insurance_type']}": claim["id"]
             for claim in saved_claims
         }
-        selected_label = st.selectbox("Choose a saved claim", list(claim_labels))
+        selected_label = st.selectbox("Saved claim", list(claim_labels))
         if st.button("Open claim"):
             try:
                 response = httpx.get(
@@ -268,6 +341,7 @@ with st.expander("Saved claims", expanded=False):
                 )
                 if response.is_success:
                     st.session_state.opened_claim = response.json()
+                    st.session_state.investigation_result = None
                 else:
                     st.error(response_error_message(response, "Could not open this claim."))
             except httpx.HTTPError:
@@ -282,46 +356,28 @@ with st.expander("Saved claims", expanded=False):
         st.caption(f"{claim['insurance_type']} · {claim['status']} · {claim['created_at']}")
         evidence_files = opened_claim.get("evidence", [])
         if evidence_files:
-            st.markdown("**Uploaded files**")
-            for item in evidence_files:
-                st.write(f"- {item['original_filename']}")
+            st.caption(f"{len(evidence_files)} uploaded evidence file(s)")
         analysis = opened_claim.get("analysis")
-        if analysis:
-            st.write("Latest analysis findings")
-            validation = analysis.get("validation_findings", {})
-            missing = validation.get("missing_evidence", [])
-            if missing:
-                st.warning("Possible missing evidence: " + ", ".join(missing))
-            if validation.get("missing_information"):
-                st.info("Information not found: " + ", ".join(validation["missing_information"]))
-            damage = analysis.get("damage_findings", {})
-            if damage.get("detections"):
-                for item in damage["detections"]:
-                    st.write(
-                        f"Possible {item.get('damage_type', 'damage')} in "
-                        f"{item.get('source_file', 'uploaded image')} "
-                        f"({item.get('confidence', 0):.0%} model confidence)"
+        if analysis and analysis.get("report_text"):
+            try:
+                pdf_response = httpx.get(
+                    f"{api_url}/evidence/claims/{opened_claim['claim']['id']}/report.pdf",
+                    timeout=60,
+                )
+                if pdf_response.is_success:
+                    st.download_button(
+                        "Download findings report (PDF)",
+                        data=pdf_response.content,
+                        file_name=f"ClaimLens_{opened_claim['claim']['id'][:8]}.pdf",
+                        mime="application/pdf",
+                        key=f"download_{opened_claim['claim']['id']}",
                     )
-            if analysis.get("report_text"):
-                with st.expander("Full saved report"):
-                    st.markdown(analysis["report_text"])
-                try:
-                    pdf_response = httpx.get(
-                        f"{api_url}/evidence/claims/{opened_claim['claim']['id']}/report.pdf",
-                        timeout=60,
-                    )
-                    if pdf_response.is_success:
-                        st.download_button(
-                            "Download investigation report (PDF)",
-                            data=pdf_response.content,
-                            file_name=f"ClaimLens_{opened_claim['claim']['id'][:8]}.pdf",
-                            mime="application/pdf",
-                            key=f"download_{opened_claim['claim']['id']}",
-                        )
-                    else:
-                        st.error(response_error_message(pdf_response, "Could not create the PDF report."))
-                except httpx.HTTPError:
-                    st.error("Could not connect to FastAPI to create the PDF report.")
+                else:
+                    st.error(response_error_message(pdf_response, "Could not create the findings report."))
+            except httpx.HTTPError:
+                st.error("Could not connect to FastAPI to create the findings report.")
+        elif opened_claim["claim"].get("status") == "awaiting_human_review":
+            st.caption("The findings report will be available after the evidence check.")
         else:
             st.info("This claim does not have a saved analysis yet.")
 
@@ -332,7 +388,6 @@ with st.expander("Saved claims", expanded=False):
                 f"saved_{opened_claim['claim']['id']}",
             )
 
-        st.subheader("Investigator review")
         previous_actions = opened_claim.get("review_actions", [])
         evidence_requests = [
             action.get("amended_value", {}).get("requested_evidence", [])
@@ -341,18 +396,22 @@ with st.expander("Saved claims", expanded=False):
             and isinstance(action.get("amended_value"), dict)
         ]
         if evidence_requests:
-            st.info("Requested evidence: " + ", ".join(evidence_requests[0]))
+            st.caption("Evidence requested: " + ", ".join(evidence_requests[0]))
         if previous_actions:
-            st.write("Previous review actions")
-            for action in previous_actions:
-                description = action.get("action", "reviewed")
-                if action.get("finding_reference"):
-                    description += f" · {action['finding_reference']}"
-                if action.get("note"):
-                    description += f" · {action['note']}"
-                st.write(f"- {description}")
+            latest_action = previous_actions[0]
+            st.caption(
+                f"{len(previous_actions)} review action(s) saved. Latest: "
+                f"{latest_action.get('action', 'reviewed').replace('_', ' ')}."
+            )
         else:
-            st.caption("No review actions have been recorded for this claim.")
+            st.caption("No review actions saved yet.")
+
+        if (st.session_state.get("investigation_result") or {}).get("claim_id") != opened_claim["claim"]["id"]:
+            render_review_record_download(
+                api_url,
+                opened_claim["claim"]["id"],
+                previous_actions,
+            )
 
         if opened_claim["claim"].get("status") == "awaiting_more_evidence":
             st.subheader("Add requested evidence")
@@ -405,29 +464,68 @@ with st.expander("Saved claims", expanded=False):
                     except httpx.HTTPError:
                         st.error("Could not connect to the API. Check that FastAPI is running.")
 
-        if opened_claim["claim"].get("status") != "awaiting_human_review":
+        if (
+            opened_claim["claim"].get("status") != "awaiting_human_review"
+            and analysis
+            and analysis.get("report_text")
+        ):
+            st.subheader("Investigator review")
+            action_labels = {
+                "confirmed": "Confirm a finding",
+                "dismissed": "Dismiss a finding",
+                "amended": "Amend a finding",
+                "requested_more_evidence": "Request more evidence",
+                "no_more_evidence": "No more evidence available",
+                "completed": "Complete review",
+            }
+            review_action = st.selectbox(
+                "Action",
+                list(action_labels),
+                format_func=lambda value: action_labels[value],
+                key=f"review_action_choice_saved_{opened_claim['claim']['id']}",
+            )
             with st.form(f"review_action_{opened_claim['claim']['id']}"):
-                review_action = st.selectbox(
-                    "Action",
-                    ["confirmed", "dismissed", "amended", "requested_more_evidence", "no_more_evidence", "completed"],
-                )
                 finding_reference = st.text_input("Finding to review (if applicable)")
-                review_note = st.text_area("Investigator note")
-                amendment = st.text_input("Corrected value (for an amended finding)")
-                requested_evidence_text = st.text_area(
-                    "Additional evidence requested (one item per line)",
-                    help="Required when you choose requested_more_evidence.",
+                investigator_opinion = st.text_area(
+                    "Investigator opinion",
+                    help="Record your assessment of the evidence and findings.",
+                    max_chars=4000,
                 )
+                review_note = st.text_area("Comment about this action (optional)", max_chars=2000)
+                final_decision_label = "No decision yet"
+                if review_action == "completed":
+                    final_decision_label = st.selectbox(
+                        "Final insurance decision (optional)",
+                        ["No decision yet", "Approved", "Rejected"],
+                    )
+                if review_action == "amended":
+                    amendment = st.text_input("Corrected value")
+                else:
+                    amendment = ""
+                if review_action == "requested_more_evidence":
+                    requested_evidence_text = st.text_area(
+                        "Additional evidence requested (one item per line)",
+                        help="Enter each document you want the submitter to send. Only request items that are required for this claim.",
+                    )
+                else:
+                    requested_evidence_text = ""
                 save_review = st.form_submit_button("Save review action")
 
             if save_review:
+                requested_evidence = [
+                    item.strip() for item in requested_evidence_text.splitlines() if item.strip()
+                ]
                 payload = {
                     "action": review_action,
                     "finding_reference": finding_reference.strip() or None,
                     "note": review_note.strip() or None,
-                    "requested_evidence": [
-                        item.strip() for item in requested_evidence_text.splitlines() if item.strip()
-                    ],
+                    "investigator_opinion": investigator_opinion.strip() or None,
+                    "final_decision": (
+                        final_decision_label.lower()
+                        if final_decision_label in {"Approved", "Rejected"}
+                        else None
+                    ),
+                    "requested_evidence": requested_evidence,
                     "amended_value": {"corrected_value": amendment.strip()} if amendment.strip() else None,
                 }
                 try:

@@ -1,6 +1,8 @@
 import hashlib
 import logging
 import re
+import statistics
+import unicodedata
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -79,14 +81,99 @@ def ocr_image(image_bytes: bytes) -> str:
     image = np.asarray(Image.open(BytesIO(image_bytes)).convert("RGB"))
     results = _get_ocr_engine().predict(image)
     recognized_text = []
+    ocr_words = []
     for result in results:
         data = getattr(result, "json", result)
         if callable(data):
             data = data()
         if isinstance(data, dict):
             data = data.get("res", data)
-            recognized_text.extend(str(value) for value in data.get("rec_texts", []) if value)
-    return "\n".join(recognized_text)
+            texts = [str(value).strip() for value in data.get("rec_texts", []) if value]
+            recognized_text.extend(texts)
+            boxes = data.get("rec_boxes", [])
+            for text, box in zip(texts, boxes):
+                try:
+                    x0, y0, x1, y1 = (float(value) for value in box[:4])
+                except (TypeError, ValueError):
+                    continue
+                ocr_words.append((x0, y0, x1, y1, text))
+    layout_lines = _layout_lines_from_words(ocr_words) if ocr_words else []
+    return "\n".join([*recognized_text, *layout_lines])
+
+
+def _is_bilingual_heading(label: str, value: str) -> bool:
+    """Skip long translated section titles that happen to align like table cells."""
+    label_arabic = sum("ARABIC" in unicodedata.name(character, "") for character in label)
+    label_latin = sum("LATIN" in unicodedata.name(character, "") for character in label)
+    value_arabic = sum("ARABIC" in unicodedata.name(character, "") for character in value)
+    value_latin = sum("LATIN" in unicodedata.name(character, "") for character in value)
+    opposite_scripts = (label_arabic > label_latin and value_latin > value_arabic) or (
+        label_latin > label_arabic and value_arabic > value_latin
+    )
+    value_without_section_number = re.sub(r"\s+\d{1,2}$", "", value).strip()
+    section_number_only = len(value_without_section_number) < len(value)
+    return opposite_scripts and (
+        (section_number_only and len(label) > 12 and len(value_without_section_number) > 10)
+        or (len(label) > 17 and len(value_without_section_number) > 17
+            and not any(character.isdigit() for character in value))
+    )
+
+
+def _layout_lines_from_words(words: list[tuple]) -> list[str]:
+    """Pair neighboring text cells by geometry without assuming field names."""
+    if not words:
+        return []
+    heights = [max(1.0, float(word[3]) - float(word[1])) for word in words]
+    median_height = statistics.median(heights)
+    y_tolerance = max(3.5, median_height * 0.35)
+    column_gap = max(14.0, median_height * 1.4)
+    rows: list[dict] = []
+    for word in sorted(words, key=lambda item: ((item[1] + item[3]) / 2, item[0])):
+        x0, y0, x1, y1, text = word[:5]
+        if not str(text).strip():
+            continue
+        y_center = (y0 + y1) / 2
+        row = next((candidate for candidate in rows if abs(candidate["y"] - y_center) <= y_tolerance), None)
+        if row is None:
+            row = {"y": y_center, "words": []}
+            rows.append(row)
+        row["words"].append((x0, x1, str(text)))
+
+    pairs = []
+    for row in rows:
+        row_words = sorted(row["words"], key=lambda item: item[0])
+        cells: list[list[tuple[float, float, str]]] = []
+        for word in row_words:
+            if not cells or word[0] - cells[-1][-1][1] > column_gap:
+                cells.append([word])
+            else:
+                cells[-1].append(word)
+        if len(cells) < 2 or len(cells) > 8 or len(cells) % 2:
+            continue
+        for index in range(0, len(cells), 2):
+            label = " ".join(word[2] for word in cells[index]).strip(" :|\t")
+            value = " ".join(word[2] for word in cells[index + 1]).strip(" :|\t")
+            label_chars = sum(character.isalpha() for character in label)
+            value_chars = sum(character.isalnum() for character in value)
+            if not 3 <= len(label) <= 40 or label_chars < 2 or value_chars < 3:
+                continue
+            if _is_bilingual_heading(label, value):
+                continue
+            pairs.append(f"{label}: {value}")
+    return list(dict.fromkeys(pairs))
+
+
+def _layout_field_lines(page) -> list[str]:
+    """Extract generic label/value rows from a text-based PDF page."""
+    return _layout_lines_from_words(page.get_text("words", sort=True))
+
+
+def _page_text_with_layout(page, fallback_text: str = "") -> str:
+    text = page.get_text("text", sort=True).strip() or fallback_text.strip()
+    layout_lines = _layout_field_lines(page)
+    if layout_lines:
+        text = "\n".join(part for part in (text, *layout_lines) if part)
+    return text
 
 
 def extract_text_from_pdf(pdf_bytes: bytes) -> tuple[int, str]:
@@ -97,9 +184,10 @@ def extract_text_from_pdf(pdf_bytes: bytes) -> tuple[int, str]:
     rendered_pdf = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     page_texts = []
     for index, page in enumerate(reader.pages):
-        page_text = page.extract_text() or ""
-        if not page_text.strip():
-            page_image = rendered_pdf[index].get_pixmap(dpi=180).tobytes("png")
+        layout_page = rendered_pdf[index]
+        page_text = _page_text_with_layout(layout_page, page.extract_text() or "")
+        if not page_text:
+            page_image = layout_page.get_pixmap(dpi=180).tobytes("png")
             page_text = ocr_image(page_image)
         page_texts.append(page_text.strip())
     rendered_pdf.close()
@@ -283,7 +371,8 @@ class DateComparisonResponse(BaseModel):
 
 
 _DATE_PATTERN = re.compile(
-    r"\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|"
+    r"\b(?:\d{4}\s*[-/]\s*\d{1,2}\s*[-/]\s*\d{1,2}|"
+    r"\d{1,2}\s*[/-]\s*\d{1,2}\s*[/-]\s*\d{2,4}|"
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
     r"Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
     r"\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|"
@@ -301,10 +390,13 @@ def _normalize_date(raw_date: str) -> str | None:
         "%m/%d/%y", "%d/%m/%y", "%B %d, %Y", "%B %d %Y", "%b %d, %Y", "%b %d %Y",
         "%d %B %Y", "%d %b %Y",
     )
+    digits = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+    normalized_raw = raw_date.translate(digits).strip()
+    normalized_raw = re.sub(r"\s*([/-])\s*", r"\1", normalized_raw)
     candidates = set()
     for date_format in formats:
         try:
-            candidates.add(datetime.strptime(raw_date.strip(), date_format).date().isoformat())
+            candidates.add(datetime.strptime(normalized_raw, date_format).date().isoformat())
         except ValueError:
             continue
     # Ambiguous numeric dates are retained as raw text; the function does not guess locale.
@@ -312,29 +404,46 @@ def _normalize_date(raw_date: str) -> str | None:
 
 
 def _classify_date_context(context: str) -> str:
-    label = context.lower()
-    if re.search(r"date of (?:loss|incident|accident)|(?:loss|incident|accident) date|occurred on", label):
+    label = context.casefold()
+    english_incident_date = re.search(
+        r"date of (?:loss|incident|accident)|(?:loss|incident|accident) date|occurred on",
+        label,
+    )
+    arabic_incident_date = (
+        "تاريخ" in label and any(term in label for term in ("الحادث", "الحادثة", "الواقعة"))
+    )
+    if english_incident_date or arabic_incident_date:
         return "incident_date"
     if re.search(r"effective date|policy start|inception date|coverage begins", label):
         return "policy_start_date"
     if re.search(r"expiration date|expiry date|policy end|coverage ends", label):
         return "policy_end_date"
-    if re.search(r"invoice date|receipt date|bill date", label):
+    if re.search(r"invoice date|receipt date|bill date", label) or (
+        "تاريخ" in label and any(term in label for term in ("التقرير", "الإعداد", "المراجعة"))
+    ):
         return "document_date"
+    if re.search(r"policy.{0,24}(?:period|validity)|(?:period|validity).{0,24}policy|coverage period|سريان", label):
+        return "policy_period_date"
     return "unspecified_date"
 
 
 def extract_labeled_dates(documents: list[EvidenceTextDocument]) -> list[DateFinding]:
     findings = []
+    seen = set()
     for document in documents:
         for match in _DATE_PATTERN.finditer(document.text):
             start, end = match.span()
             context = document.text[max(0, start - 70):min(len(document.text), end + 70)].replace("\n", " ")
             raw_date = match.group(0)
+            date_type = _classify_date_context(context)
+            key = (document.filename, document.page_number, date_type, _normalize_date(raw_date) or raw_date.casefold())
+            if key in seen:
+                continue
+            seen.add(key)
             findings.append(DateFinding(
                 filename=document.filename,
                 page_number=document.page_number,
-                date_type=_classify_date_context(context),
+                date_type=date_type,
                 raw_date=raw_date,
                 normalized_date=_normalize_date(raw_date),
                 context=context.strip(),
@@ -362,51 +471,41 @@ def compare_evidence_dates(findings: list[DateFinding]) -> list[DateConflict]:
     return conflicts
 
 
-_CLAIM_NUMBER_PATTERN = re.compile(
-    r"\b(?:claim|case)\s*(?:number|no\.?|#|id)\s*[:#-]?\s*([A-Z0-9][A-Z0-9/-]{2,})",
-    re.IGNORECASE,
-)
-_POLICY_NUMBER_PATTERN = re.compile(
-    r"\bpolicy\s*(?:number|no\.?|#|id)\s*[:#-]?\s*([A-Z0-9][A-Z0-9/-]{2,})",
-    re.IGNORECASE,
-)
-_AMOUNT_PATTERN = re.compile(
-    r"(?P<label>invoice\s+total|total\s+due|repair\s+estimate|claim\s+amount|"
-    r"estimated\s+amount|deductible)\s*[:=]?\s*(?P<amount>(?:USD|EUR|GBP|EGP|\$|€|£)?\s*"
-    r"\d[\d,]*(?:\.\d{1,2})?)",
-    re.IGNORECASE,
+_GENERIC_LABEL_VALUE_PATTERN = re.compile(
+    r"(?m)^[ \t]*(?P<label>[\w][\w /&().-]{1,59}?)"
+    r"[ \t]*[:：=|][ \t]*(?P<value>[^|\r\n]{1,220}?)[ \t]*$"
 )
 
 
 def extract_structured_fields(documents: list[EvidenceTextDocument]) -> list[StructuredFieldFinding]:
-    """Extract explicitly labeled claim IDs, policy IDs, and amounts from OCR text."""
+    """Extract field labels and values from any clearly separated text rows."""
     findings = []
-    patterns = (("claim_number", _CLAIM_NUMBER_PATTERN), ("policy_number", _POLICY_NUMBER_PATTERN))
+    seen = set()
     for document in documents:
-        for field_type, pattern in patterns:
-            for match in pattern.finditer(document.text):
-                raw_value = match.group(1).strip()
-                context = document.text[max(0, match.start() - 50):min(len(document.text), match.end() + 50)].replace("\n", " ")
-                findings.append(StructuredFieldFinding(
-                    field_type=field_type,
-                    raw_value=raw_value,
-                    normalized_value=re.sub(r"[^A-Z0-9]", "", raw_value.upper()),
-                    filename=document.filename,
-                    page_number=document.page_number,
-                    context=context.strip(),
-                ))
-        for match in _AMOUNT_PATTERN.finditer(document.text):
-            label = re.sub(r"\s+", "_", match.group("label").lower())
-            raw_value = match.group("amount").strip()
-            normalized = re.sub(r"[^0-9.]", "", raw_value)
-            context = document.text[max(0, match.start() - 50):min(len(document.text), match.end() + 50)].replace("\n", " ")
+        for match in _GENERIC_LABEL_VALUE_PATTERN.finditer(document.text):
+            label = match.group("label").strip(" .:-|\t")
+            value = match.group("value").strip(" .:-|\t")
+            if (
+                not label
+                or not value
+                or not any(character.isalnum() for character in value)
+                or _is_bilingual_heading(label, value)
+            ):
+                continue
+            field_type = re.sub(r"[^\w]+", "_", label.casefold(), flags=re.UNICODE).strip("_")
+            normalized = re.sub(r"\s+", " ", value).strip()
+            key = (document.filename, document.page_number, field_type, normalized.casefold())
+            if not field_type or key in seen:
+                continue
+            seen.add(key)
+            context = document.text[max(0, match.start() - 50):min(len(document.text), match.end() + 50)]
             findings.append(StructuredFieldFinding(
-                field_type=label,
-                raw_value=raw_value,
+                field_type=field_type,
+                raw_value=value,
                 normalized_value=normalized,
                 filename=document.filename,
                 page_number=document.page_number,
-                context=context.strip(),
+                context=context.replace("\n", " ").strip(),
             ))
     return findings
 
@@ -489,9 +588,10 @@ def extract_pdf_page_texts(pdf_bytes: bytes) -> list[str]:
     page_texts = []
     try:
         for index, page in enumerate(reader.pages):
-            page_text = page.extract_text() or ""
-            if not page_text.strip():
-                page_image = rendered_pdf[index].get_pixmap(dpi=180).tobytes("png")
+            layout_page = rendered_pdf[index]
+            page_text = _page_text_with_layout(layout_page, page.extract_text() or "")
+            if not page_text:
+                page_image = layout_page.get_pixmap(dpi=180).tobytes("png")
                 page_text = ocr_image(page_image)
             page_texts.append(page_text.strip())
     finally:
