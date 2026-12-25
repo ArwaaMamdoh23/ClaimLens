@@ -175,29 +175,6 @@ def render_investigator_review_form(api_url: str, claim_id: str, key: str) -> No
         st.error("Could not connect to FastAPI. Check that FastAPI is running.")
 
 
-def render_review_record_download(api_url: str, claim_id: str, review_actions: list[dict]) -> None:
-    """Show the separate review PDF after an investigator action has been saved."""
-    if not any(action.get("action") != "no_more_evidence" for action in review_actions):
-        return
-    try:
-        response = httpx.get(
-            f"{api_url}/evidence/claims/{claim_id}/review.pdf",
-            timeout=60,
-        )
-        if response.is_success:
-            st.download_button(
-                "Download investigator review record (PDF)",
-                data=response.content,
-                file_name=f"ClaimLens_Review_{claim_id[:8]}.pdf",
-                mime="application/pdf",
-                key=f"review_download_{claim_id}",
-            )
-        else:
-            st.error(response_error_message(response, "Could not create the review record."))
-    except httpx.HTTPError:
-        st.error("Could not connect to FastAPI to create the review record.")
-
-
 st.set_page_config(page_title="ClaimLens", page_icon="🔎", layout="wide")
 st.title("ClaimLens")
 st.caption("Evidence analysis for investigator review")
@@ -299,11 +276,6 @@ if result:
                 st.error(response_error_message(pdf_response, "Could not create the PDF report."))
         except httpx.HTTPError:
             st.error("Could not connect to FastAPI to create the PDF report.")
-        render_review_record_download(
-            api_url,
-            result["claim_id"],
-            result.get("review_actions", []),
-        )
         render_investigator_review_form(api_url, result["claim_id"], "new_claim")
     elif result.get("review_gate_required"):
         st.info("Review the findings below. The report will appear after this review.")
@@ -405,13 +377,6 @@ with st.expander("Saved claims", expanded=False):
             )
         else:
             st.caption("No review actions saved yet.")
-
-        if (st.session_state.get("investigation_result") or {}).get("claim_id") != opened_claim["claim"]["id"]:
-            render_review_record_download(
-                api_url,
-                opened_claim["claim"]["id"],
-                previous_actions,
-            )
 
         if opened_claim["claim"].get("status") == "awaiting_more_evidence":
             st.subheader("Add requested evidence")

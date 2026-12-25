@@ -10,7 +10,7 @@ paddlepaddle==3.2.0
 pymupdf
 pillow
 numpy
-langchain-groq
+langchain-google-genai
 langgraph
 langchain-core
 ultralytics

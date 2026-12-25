@@ -18,7 +18,7 @@ Supported evidence files: PDF, JPEG, and PNG.
 - Evidence completeness checks using supplied evidence labels
 - YOLO11n car damage detection
 - LangGraph workflow for evidence analysis and report generation
-- Groq LLM gateway for evidence-grounded report writing
+- Gemini LLM gateway for evidence-grounded report writing
 - Streamlit interface for login, uploads, results, and report download
 
 ## Technology
@@ -27,7 +27,7 @@ Supported evidence files: PDF, JPEG, and PNG.
 - Supabase Auth, Storage, and PostgreSQL
 - PyPDF, PyMuPDF, PaddleOCR
 - Ultralytics YOLO11n
-- LangGraph, LangChain, and Groq
+- LangGraph, LangChain, and Google Gemini
 
 ## Project files
 

@@ -395,7 +395,7 @@ async def investigate_claim(
         result = await run_in_threadpool(claim_graph.invoke, initial_state, graph_config)
     except RuntimeError as exc:
         await mark_claim_analysis_failed( user_id=user_id, claim_id=claim_id)
-        if "GROQ_API_KEY" in str(exc):
+        if "GEMINI_API_KEY" in str(exc):
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         logger.exception("Claim workflow configuration error for user %s", user_id)
         raise HTTPException(status_code=503, detail="The claim workflow is not configured.") from exc

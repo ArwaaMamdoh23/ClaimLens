@@ -246,8 +246,8 @@ async def save_claim_analysis(
             "validation_findings": result.get("validation_findings", {}),
             "damage_findings": result.get("damage_findings", []),
             "report_text": result.get("report_text") or None,
-            "llm_provider": os.getenv("LLM_PROVIDER", "groq"),
-            "llm_model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+            "llm_provider": os.getenv("LLM_PROVIDER", "gemini"),
+            "llm_model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
         }).select("id").execute()
         analysis_id = str(analysis.data[0]["id"])
         claim_status = "awaiting_human_review" if status == "awaiting_review" else "ready_for_review"

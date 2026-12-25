@@ -4,17 +4,17 @@ import json
 import logging
 import os
 import re
-import time
+from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_groq import ChatGroq
+from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
-_llm = None
+_llm: ChatGoogleGenerativeAI | None = None
 _EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 _SSN_PATTERN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 _CARD_PATTERN = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
@@ -96,19 +96,22 @@ def _sanitize_for_llm(value: Any, field_type: str | None = None) -> Any:
     return value
 
 
-def _get_llm() -> ChatGroq:
+def _get_llm() -> ChatGoogleGenerativeAI:
     global _llm
-    load_dotenv()
-    provider = os.getenv("LLM_PROVIDER", "groq").strip().casefold()
-    if provider != "groq":
-        raise RuntimeError("Unsupported LLM_PROVIDER. The configured gateway currently supports groq.")
-    if not os.getenv("GROQ_API_KEY"):
-        raise RuntimeError("GROQ_API_KEY is missing. Add it to the project .env file.")
+    load_dotenv(Path(__file__).with_name(".env"))
+    provider = os.getenv("LLM_PROVIDER", "gemini").strip().casefold()
+    if provider != "gemini":
+        raise RuntimeError("Unsupported LLM_PROVIDER. Set LLM_PROVIDER=gemini in the project .env file.")
+    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is missing. Add your Google AI Studio key to the project .env file.")
     if _llm is None:
-        _llm = ChatGroq(
-            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
-            temperature=0.1,
-            max_tokens=1200,
+        _llm = ChatGoogleGenerativeAI(
+            model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+            api_key=api_key,
+            max_output_tokens=1200,
+            timeout=20,
+            max_retries=0,
         )
     return _llm
 
@@ -301,6 +304,11 @@ def generate_report_text(facts: dict[str, Any]) -> str:
     for attempt in range(2):
         try:
             response = _get_llm().invoke(_PROMPT.format_prompt(**prompt_values).to_messages())
+        except Exception:
+            logger.exception("Gemini report request failed on attempt %d", attempt + 1)
+            break
+
+        try:
             content = response.content
             if isinstance(content, list):
                 content = "\n".join(
@@ -309,7 +317,7 @@ def generate_report_text(facts: dict[str, Any]) -> str:
                 )
             parsed = _PARSER.parse(str(content))
             validated = validate_llm_report_output(parsed, safe_facts)
-            logger.info("Generated evidence-grounded report summary with Groq")
+            logger.info("Generated evidence-grounded report summary with Gemini")
             return _format_report_text(
                 validated.summary,
                 validated.findings,
@@ -317,7 +325,7 @@ def generate_report_text(facts: dict[str, Any]) -> str:
                 "LLM-generated summary",
             )
         except Exception:
-            logger.exception("LLM report generation attempt %d failed", attempt + 1)
+            logger.exception("Gemini report response validation failed on attempt %d", attempt + 1)
 
     logger.warning("Using deterministic summary after LLM report generation failed")
     return _format_report_text(
