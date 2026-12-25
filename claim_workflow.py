@@ -457,6 +457,115 @@ async def investigate_claim(
     }
 
 
+@workflow_router.post("/claims/{claim_id}/reanalyze")
+async def reanalyze_saved_claim(
+    claim_id: str,
+    identity: tuple[str, str] = Depends(get_local_identity),
+) -> dict[str, Any]:
+    """Recover a saved claim whose analysis never finished, using its stored evidence."""
+    _, user_id = identity
+    _check_workflow_rate_limit(user_id)
+    user_client = await get_supabase_client()
+    try:
+        claim_response = await (
+            user_client.table("claims")
+            .select("id,incident_description,insurance_type")
+            .eq("id", claim_id)
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if not claim_response.data:
+            raise HTTPException(status_code=404, detail="Saved claim not found.")
+        evidence_response = await (
+            user_client.table("claim_evidence")
+            .select("original_filename,content_type,storage_path")
+            .eq("claim_id", claim_id)
+            .eq("user_id", user_id)
+            .order("created_at")
+            .execute()
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Could not load claim %s for reanalysis", claim_id)
+        raise HTTPException(status_code=503, detail="Saved claim data is unavailable.") from exc
+
+    if not evidence_response.data:
+        raise HTTPException(status_code=409, detail="This claim has no saved evidence to reanalyze.")
+
+    bucket = os.getenv("SUPABASE_STORAGE_BUCKET", "claim-evidence")
+    evidence = []
+    try:
+        for item in evidence_response.data:
+            filename = item["original_filename"]
+            content = await user_client.storage.from_(bucket).download(item["storage_path"])
+            evidence.append({
+                "filename": filename,
+                "extension": Path(filename).suffix.lower(),
+                "content": content,
+                "content_type": item["content_type"],
+            })
+    except Exception as exc:
+        logger.exception("Could not retrieve evidence for claim %s", claim_id)
+        raise HTTPException(status_code=503, detail="Saved evidence could not be loaded.") from exc
+
+    claim = claim_response.data[0]
+    thread_id = f"{claim_id}:{uuid4().hex}"
+    state: ClaimAnalysisState = {
+        "incident_description": claim.get("incident_description"),
+        "insurance_type": claim["insurance_type"],
+        "workflow_thread_id": thread_id,
+        "evidence": evidence,
+        "evidence_names": [item["filename"] for item in evidence],
+        "submitted_evidence": [item["filename"] for item in evidence],
+    }
+    try:
+        result = await run_in_threadpool(
+            claim_graph.invoke,
+            state,
+            {"configurable": {"thread_id": thread_id}},
+        )
+        persisted_state = _persisted_workflow_state(result)
+        saved_analysis = {
+            "extracted_findings": persisted_state["structured_findings"] + persisted_state["date_findings"],
+            "validation_findings": {
+                "date_conflicts": result.get("date_conflicts", []),
+                "field_conflicts": result.get("field_conflicts", []),
+                "missing_evidence": result.get("missing_evidence", []),
+                "requirements_check": result.get("requirements_check", {}),
+                "missing_information": result.get("missing_information", []),
+                "processing_errors": (result.get("extraction_errors") or []) + (result.get("analysis_errors") or []),
+                "required_evidence": result.get("required_evidence", []),
+                "submitted_evidence": result.get("submitted_evidence", [item["filename"] for item in evidence]),
+                "workflow_state": persisted_state if result.get("__interrupt__") else {},
+            },
+            "damage_findings": {
+                "analysis_completed": result.get("damage_analysis_completed", False),
+                "detections": result.get("damage_detections", []),
+            },
+            "report_text": result.get("report_text", ""),
+        }
+        await save_claim_analysis(
+            user_id=user_id,
+            claim_id=claim_id,
+            result=saved_analysis,
+            status="awaiting_review" if result.get("__interrupt__") else "completed",
+        )
+    except Exception as exc:
+        await mark_claim_analysis_failed(user_id=user_id, claim_id=claim_id)
+        logger.exception("Reanalysis failed for saved claim %s", claim_id)
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(status_code=502, detail="Saved claim reanalysis could not be completed.") from exc
+
+    return {
+        "claim_id": claim_id,
+        "claim_status": "awaiting_human_review" if result.get("__interrupt__") else "ready_for_review",
+        "report": result.get("report_text", ""),
+    }
+
+
 @workflow_router.post("/claims/{claim_id}/add-evidence")
 async def add_evidence_and_reanalyze(
     claim_id: str,
