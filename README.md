@@ -38,6 +38,7 @@ Completeness checks depend on the requirements configured in `insurance_requirem
 - Ultralytics YOLO11n
 ## Project files
 
+
 ClaimLens/
 ├── main.py
 ├── routes.py
